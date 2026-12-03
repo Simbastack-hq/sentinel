@@ -377,6 +377,7 @@ EOF
         read -r -d '' method <<EOF
 Do the task through the UI. Optional UI steps and edge cases are context; guardrails take priority. Only afterwards use api_request to confirm what the UI claimed was saved.
 File defects with report_bug as above. When the task works but is harder than it should be, call suggest_ux: hunting for a control, extra steps, unclear labels, missing feedback, backtracking, wrong common-case defaults, or clutter. Cite what you ACTUALLY observed (steps, exact labels, counts). Propose ONE concrete change: remove, merge, rename, move, demote, change a default, or add missing feedback. No vague advice such as "improve the UX" and no new features. Suggestions are separate from bugs and do not change the verdict.
+PACE: you have about ${FLOW_STEPS:-90} tool calls in total, and the run is cut off without warning when they or the clock run out. Anything not filed by then is lost. So file as you go: call suggest_ux THE MOMENT something costs you more than two tries (a control you had to hunt for, a click that did nothing visible, a field that would not take your input, a step you had to redo), then carry on. If you are stuck on one control for 5 calls, file it and take another route. A real user who struggles is the finding; do not hide it by quietly retrying.
 When done or blocked, call finish with verdict pass|issues|fail and the task outcome. Stay within this app's origin.
 EOF
       else
