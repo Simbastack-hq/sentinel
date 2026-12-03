@@ -54,7 +54,7 @@ if (require.main === module) {
   // accept only findings that carry the same explicit evidence/change/kind contract.
   const vision = (report.uiux?.screens || []).flatMap(s => (s.findings || []).map(f => ({ ...f, screen: s.screen, screenshot: s.screenshot, source: 'vision' })));
   report.suggestions = [...(report.suggestions || []), ...vision];
-  judgeSuggestions(report.suggestions, process.env, prompt => execFileSync(process.execPath, [path.join(__dirname, 'pi-ask.js'), '--provider', process.env.QA_PROVIDER || 'xiaomi', '--model', process.env.QA_MODEL || 'mimo-v2.5-pro', '--thinking', process.env.QA_THINKING || 'medium', '--timeout', '120', prompt], { encoding: 'utf8', timeout: 130000, maxBuffer: 4 * 1024 * 1024 }));
+  judgeSuggestions(report.suggestions, process.env, prompt => execFileSync(process.execPath, [path.join(__dirname, 'pi-ask.js'), '--provider', process.env.QA_PROVIDER || 'xiaomi', '--model', process.env.QA_MODEL || 'mimo-v2.6-flash', '--thinking', process.env.QA_THINKING || 'medium', '--timeout', '120', prompt], { encoding: 'utf8', timeout: 130000, maxBuffer: 4 * 1024 * 1024 }));
   const ledgerPath = path.join(process.env.VAR || path.join(__dirname, '..', 'var'), 'state', `${target}__qa_ledger.json`);
   let ledger = {}; try { ledger = JSON.parse(fs.readFileSync(ledgerPath, 'utf8')); } catch (e) { if (e.code !== 'ENOENT') throw e; }
   const result = draft(report, ledger);
