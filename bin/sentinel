@@ -83,7 +83,7 @@ dispatch_run(){
     fi
     notify_webhook_shots "$emoji **sentinel $a: $t → $verdict** — ${summary:0:280}${findings:+ • ${findings} findings}${cost:+ • \$$cost}${stages:+
 🩺 $stages}${issue_urls:+
-$issue_urls}" "${shots[@]}"
+$issue_urls}" ${shots[@]+"${shots[@]}"}
   fi
 }
 

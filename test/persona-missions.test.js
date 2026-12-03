@@ -120,3 +120,24 @@ test('suggestion fingerprints strip query/hash and common record IDs but retain 
   assert.notEqual(suggestionKey({ ...s, screen: '/other/123' }), key);
   assert.notEqual(suggestionKey({ ...s, kind: 'rename' }), key);
 });
+
+test('ticket steps read like instructions and known findings are matched by meaning', () => {
+  const { stepLines, matchLedger, draft } = require('../bin/ticket-drafts');
+  const lines = stepLines([
+    { n: 1, url: 'http://x/app?step=1', action: { type: 'snapshot' } },
+    { n: 2, action: { type: 'click', index: 4, label: 'Continue' }, result: 'clicked #4' },
+    { n: 3, action: { type: 'type', index: 7, label: 'First name' }, result: 'typed into #7' },
+    { n: 4, action: { type: 'click', index: 9 }, result: 'click failed: Timeout' },
+  ]);
+  assert.deepEqual(lines.slice(0, 3), ['1. On /app', '2. Click "Continue"', '3. Type into "First name"']);
+  assert.match(lines[3], /element #9 \(click failed/);
+  const ledger = { 'bug|/|old words': { first_seen: 'a', last_seen: 'a', runs_seen: 1, status: 'new', title: 'Folio totals do not add up' } };
+  const report = { bugs: [{ desc: 'The folio summary does not reconcile', confidence: 'confirmed', severity: 'medium' }] };
+  const off = draft(JSON.parse(JSON.stringify(report)), { ...ledger }, {}, 'b', () => '[{"i":0,"k":0}]');
+  assert.equal(off.tickets.length, 1);
+  const on = draft(report, ledger, { TICKET_DEDUPE: '1' }, 'b', () => 'Here you go:\n```json\n[{"i":0,"k":0}]\n```');
+  assert.equal(on.tickets.length, 0); assert.match(on.digest[0].reason, /seen again \(2 runs\)/);
+  assert.equal(ledger['bug|/|old words'].runs_seen, 2);
+  const bad = [{ type: 'Bug', desc: 'x', fingerprint: 'new' }];
+  matchLedger(bad, ledger, { TICKET_DEDUPE: '1' }, () => 'not json'); assert.equal(bad[0].fingerprint, 'new');
+});

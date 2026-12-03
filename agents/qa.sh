@@ -526,7 +526,7 @@ fi
 # DOM-based functional QA can't see (visual hierarchy, spacing, contrast/WCAG, typography, states).
 uiux_count=0
 if [ "$(t_app "$TARGET" uiux_review)" != false ]; then
-  echo "UI/UX vision review (mimo-v2-omni) over captured screens..."
+  echo "UI/UX vision review (${VISION_MODEL:-mimo-v2.6-flash}) over captured screens..."
   run_to "$CMD_TIMEOUT" node "$SENTINEL_HOME/bin/uiux-review.js" --report "$rep" --out "$qadir" --app "$TARGET" --max-screens "${UIUX_MAX_SCREENS:-8}" >>"$rd/run.log" 2>&1 || echo "warn: uiux-review failed"
   [ -f "$qadir/uiux.json" ] && uiux_count="$(jq -r '.totalFindings // 0' "$qadir/uiux.json" 2>/dev/null)"; [ "$uiux_count" -eq "$uiux_count" ] 2>/dev/null || uiux_count=0
 fi
@@ -569,7 +569,7 @@ case "$verdict" in pass) v=pass;; fail) v=fail;; *) v=issues;; esac
   echo; echo "## Signals"; echo "- console errors: $con  •  failed requests: $net"
   [ "$con" -gt 0 ] && { echo; echo "Console errors:"; echo '```'; jq -r '.consoleErrors[]' "$rep" | head -20; echo '```'; }
   if [ -f "$qadir/uiux.json" ] && [ "${uiux_count:-0}" -gt 0 ]; then
-    echo; echo "## UI/UX review — vision (mimo-v2-omni)"
+    echo; echo "## UI/UX review — vision (${VISION_MODEL:-mimo-v2.6-flash})"
     echo "$uiux_count design/usability findings across $(jq -r '.screens|length' "$qadir/uiux.json") screens (visual hierarchy, spacing, contrast/WCAG, typography, states, consistency):"
     jq -r '.screens[] | select(.findings|length>0) | "\n**\(.screen)** — _\(.summary)_", (.findings[] | "- [\(.severity)/\(.dimension)] **\(.title)** — \(.detail) → _\(.recommendation)_")' "$qadir/uiux.json" 2>/dev/null
   fi

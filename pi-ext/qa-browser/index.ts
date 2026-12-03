@@ -412,6 +412,19 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  // Human-readable name of an element, so traces and ticket drafts read "click Continue" not "click #19".
+  // The typed text itself is never recorded here, only the field's label.
+  async function elLabel(p: any, sel: string): Promise<string> {
+    try {
+      return await p.locator(sel).first().evaluate((e: any) => {
+        const own = e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.getAttribute("title") || e.getAttribute("name") || "";
+        const lab = e.labels && e.labels[0] ? e.labels[0].innerText : "";
+        const txt = /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? "" : (e.innerText || "");
+        return String(lab || own || txt || e.tagName.toLowerCase()).replace(/\s+/g, " ").trim().slice(0, 60);
+      }, undefined, { timeout: 1000 });
+    } catch { return ""; }
+  }
+
   pi.registerTool({
     name: "browser_click", label: "Click",
     description: "Click the element with the given index from the latest browser_snapshot.",
@@ -420,6 +433,7 @@ export default function (pi: ExtensionAPI) {
       const p = await ensurePage(); if (calls >= MAX_CALLS) return overBudgetMsg(); calls++;
       let result: string;
       const sel = `[data-qa-idx="${params.index}"]`;
+      const label = await elLabel(p, sel);
       try { await p.click(sel, { timeout: 6000 }); result = "clicked #" + params.index; }
       catch {
         // Retry ladder for animated / portaled / pointer-intercepted elements (modals, wallet pickers):
@@ -437,7 +451,7 @@ export default function (pi: ExtensionAPI) {
         }
       }
       await p.waitForTimeout(800);
-      trace.push({ n: calls, action: { type: "click", index: params.index }, observation: "", result });
+      trace.push({ n: calls, action: { type: "click", index: params.index, label }, observation: "", result });
       return text(result + drainErrors() + budgetNote());
     },
   });
@@ -449,9 +463,10 @@ export default function (pi: ExtensionAPI) {
     async execute(_id, params: any) {
       const p = await ensurePage(); if (calls >= MAX_CALLS) return overBudgetMsg(); calls++;
       let result: string;
+      const label = await elLabel(p, `[data-qa-idx="${params.index}"]`);
       try { await p.fill(`[data-qa-idx="${params.index}"]`, params.text ?? "", { timeout: 8000 }); result = `typed into #${params.index}`; }
       catch (e: any) { result = "type failed: " + String(e?.message || e).split("\n")[0].slice(0, 160); }
-      trace.push({ n: calls, action: { type: "type", index: params.index }, observation: "", result });
+      trace.push({ n: calls, action: { type: "type", index: params.index, label }, observation: "", result });
       return text(result + drainErrors() + budgetNote());
     },
   });
