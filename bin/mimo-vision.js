@@ -13,7 +13,7 @@ const path = require('path');
 const DEFAULT_BASE = 'https://api.xiaomimimo.com/v1';
 const BASE = process.env.VISION_BASE_URL || process.env.XIAOMI_BASE_URL || DEFAULT_BASE;
 const IS_DEFAULT_BASE = BASE === DEFAULT_BASE;
-const MODEL = process.env.VISION_MODEL || process.env.MIMO_VISION_MODEL || (IS_DEFAULT_BASE ? 'mimo-v2-omni' : '');
+const MODEL = process.env.VISION_MODEL || process.env.MIMO_VISION_MODEL || (IS_DEFAULT_BASE ? 'mimo-v2.6-flash' : '');
 const TIMEOUT = (parseInt(process.env.MIMO_VISION_TIMEOUT || '150', 10)) * 1000;
 const MAXTOK = parseInt(process.env.MIMO_VISION_MAXTOK || '2200', 10); // omni is a reasoning model — needs room
 const EXTRA_HEADERS = {}; // optional OpenRouter attribution headers (harmless elsewhere)

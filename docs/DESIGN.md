@@ -71,7 +71,8 @@ A pi extension (`pi-ext/qa-browser/`) registers Playwright-backed tools; **Mimo 
 The headline. Pipeline:
 
 ```
-recon.js <repo>  →  structural digest (FE routes, API modules, services, DB entities)
+api-map.js <repo>  →  real endpoints with mount prefixes resolved (METHOD /full/path)
+recon.js <repo>  →  structural digest (FE routes, endpoint map, services, DB entities)
        │
        ▼
 Mimo (pi-ask) derives critical_flows JSON  →  cached in var/plans/<target>-<sha>.json
@@ -80,6 +81,7 @@ Mimo (pi-ask) derives critical_flows JSON  →  cached in var/plans/<target>-<sh
    FLOW_ATTEMPTS × [  pi + qa-browser extension, tools:
                         browser_snapshot/click/type/upload/navigate/scroll,
                         api_request (BACKEND assertions), report_bug, finish
+                      prompt carries the ENDPOINT MAP + evidence discipline
                       hard step cap = FLOW_STEPS (action tools refuse past it → must finish)  ]
        │
        ▼
@@ -97,6 +99,9 @@ render-report.js  →  one combined report.html (flows, FE+BE bugs, UI/UX, links
 - **`api_request` tool:** runs `fetch` *inside the page*, reusing the frontend's own captured `Authorization` header — so it asserts real backend state (record fields, status transitions, availability) with the logged-in session. This is how it catches backend-only bugs and UI↔backend mismatches.
 - **Multi-attempt union:** a single autonomous run is non-deterministic (one attempt may find 0 bugs, another 5). Running each flow N times and unioning findings turns that variance into reliable coverage.
 - **Hard step cap:** a soft "you're over budget" nudge gets ignored; the action tools physically refuse past `FLOW_STEPS`, bounding cost and wall-clock.
+- **Endpoint map in the prompt (`api-map.js`):** an agent that doesn't know the app's real routes invents them, collects 404s, and reports "this feature doesn't exist" as a CRITICAL. Observed on a real karibukit run: ~30 steps spent guessing `/api/night-audit/{run,execute,start,prepare,…}` while `POST /api/night-audit/trigger` existed and a sibling attempt had already called it successfully. Resolving `app.route('/api/x', xRoute)` against the handlers in `xRoute`'s module makes the real paths a prompt input, so "not in the map" is a fact rather than a guess.
+- **Evidence discipline:** every finding carries `evidence` (the observation) and `confidence` (`confirmed` = reproduced/observed, `suspected` = inferred). `report_bug` rejects a finding with no evidence once; `critical`/`high` are auto-downgraded to `medium` when merely suspected; only **confirmed** findings are filed to the issue tracker. Agents reliably observe correctly and then narrate a *cause* they never checked — on the same run, "two reservations CHECKED_IN on one room" (true) became "check-in does not validate occupancy" (false; it does, and the two stays didn't overlap — a back-to-back turnover). Hence also the rule to describe observable state rather than attribute defects to unread code, and to spend one call on a **disconfirming check** before filing anything high/critical.
+- **`finish` refuses to discard prose findings:** the agent would write "❌ BUGS FOUND: 1. CRITICAL …" into its summary and never call `report_bug` — the report is built from `report_bug` calls, so those findings vanished. Seen on 3 of 4 attempts in one run (report said "1 finding"; the summaries described seven). `finish` now bounces once while budget remains, and any remaining gap is flagged as `reportingGaps` in the merged report instead of shown as a clean zero.
 
 ## 5. Login & UI/UX vision
 
@@ -178,3 +183,46 @@ sensitive internal services.
 
 ## 8. Deliberately out of scope (for now)
 Auto-merge, fully autonomous fix loops, a web dashboard, parallel ticks, and seeding proprietary work repos by default — each an earned later capability; security and durability come first.
+
+## Persona missions, rotation, and local ticket drafts
+
+A flow with `persona` switches to a USER-MODE prompt: `persona_brief` supplies
+context, `task` supplies the job, and `guardrails[]` supplies hard rules. The agent
+finds controls from the screen and completes the job through the UI; API requests
+only confirm the UI's saved-state claims afterwards. Ground truth, endpoint paths,
+and defect evidence rules are retained. Flows without `persona` keep their existing
+QA checklist. See `examples/plans/personas-hotel-pms.json` for two read-only missions.
+
+The browser extension's `suggest_ux` tool records observed friction and one concrete
+change with `kind` (remove, merge, rename, move, demote, default, feedback, other),
+`impact`, evidence, screen, current URL, step, and screenshot. The same report-writing
+and shutdown hooks persist bugs and suggestions; suggestions neither count as bugs
+nor satisfy the unfiled-defect finish guard. Merge normalizes screen paths (numeric,
+UUID, and ObjectId segments plus queries), kind, and the first eight significant
+change words. Each distinct attempt contributes at most one to `seen`; first evidence
+wins. Flow, persona, attempt, and relative screenshot paths survive merging.
+
+`qa.app.flow_pick` defaults to `top`. `rotate` invokes `bin/mission-pick.js` to choose
+never-run missions first, then oldest `last_run`, breaking ties by plan order.
+Selection happens before selected `last:true` missions move to the end. Directory
+indices remain plan indices. After merging, the state mapping at
+`$VAR/state/<target>__qa_missions.json` records one run and verdict per selected flow,
+and reports show coverage for the whole plan. Stable unique mission names are keys.
+
+After the vision pass, `bin/ticket-drafts.js` writes only local previews and the
+per-target ledger. Vision currently writes `uiux.json`, not `report.json`, and remains
+separate. Bugs require explicit confirmed confidence; suggestions require evidence,
+a concrete change and a supported kind other than `other`. Optional `SUGGEST_JUDGE=1`
+uses one `pi-ask.js` batch with the QA model settings to check grounding, specificity,
+subtractive/clarifying changes, and common paths. Rejections are excluded; unavailable
+or malformed judging falls back to deterministic gates. Tests inject a stub judge
+and never invoke a model.
+
+Drafts include persona, flow, up to 15 actions from the finding's attempt through its
+step, evidence, expected/actual or friction/change, screenshot, fingerprint, and
+`QA_HEAD`. Severity/impact then `seen` determine priority under `TICKET_BUG_CAP=5`
+and `TICKET_UX_CAP=2`. The ledger records first/last seen, runs seen, and new/seen-again
+status, counting each fingerprint once per run. Repeats and capped findings enter
+the digest rather than new drafts. No draft is submitted to any tracker; the existing
+bug-filing path remains independent. Markdown and HTML show UX suggestions, would-file
+titles, digest count, and rotation coverage.

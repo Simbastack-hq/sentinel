@@ -12,7 +12,7 @@ const path = require('path');
 const { spawn } = require('child_process');
 
 function parseArgs(argv) {
-  const o = { provider: 'xiaomi', model: 'mimo-v2.5-pro', thinking: 'medium', headless: '1', steps: 10, piTimeout: 120, sample: '' };
+  const o = { provider: 'xiaomi', model: 'mimo-v2.6-flash', thinking: 'medium', headless: '1', steps: 10, piTimeout: 120, sample: '' };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i], v = () => argv[++i];
     if (a === '--base') o.base = v(); else if (a === '--out') o.out = v();

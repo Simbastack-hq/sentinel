@@ -35,7 +35,8 @@ Point the `qa` agent at any web app with `engine: "flow"` and, **without you wri
 1. **Understands the product** — `recon` reads the repo's routes, API modules, services, and DB schema; Mimo derives the critical end-to-end business flows (cached per commit). *On a hotel PMS it independently produces flows like "Book → Check-in → Night Audit → Checkout", "Group Reservation", "Cancellation → availability release", "Payment → Invoice → Refund".*
 2. **Tests each flow deeply** — a Mimo + Playwright agent drives the UI **and** asserts the **backend** via a real authenticated `api_request` tool (it creates a reservation via the API, verifies it persisted, drives status transitions, checks the folio…).
 3. **Is reliable despite a non-deterministic agent** — each flow runs **N attempts** and findings are **unioned + deduped** (one attempt finds 0 bugs, another finds 5 → you get all 5).
-4. **Adds a UI/UX review** — every captured screen is graded by a vision model (`mimo-v2-omni`) on hierarchy, spacing, **contrast/WCAG**, typography, consistency, usability, and states.
+4. **Won't cry wolf** — the agent is handed the app's **real endpoint map** (mount prefixes resolved, so it can't invent a path, 404 itself, and declare a feature missing), and every finding needs `evidence` plus an honest `confidence`. `suspected` findings are shown but never escalated or filed as issues; `critical`/`high` require a confirmed observation *and* a disconfirming check. Findings that exist only in the agent's prose summary are caught rather than silently dropped.
+5. **Adds a UI/UX review** — every captured screen is graded by a vision model (`mimo-v2-omni`) on hierarchy, spacing, **contrast/WCAG**, typography, consistency, usability, and states.
 
 Output: one combined `report.html` + `report.md` with per-flow verdicts, a deduped **FE+BE bug list**, UI/UX findings, and per-attempt screenshot traces.
 
@@ -56,8 +57,8 @@ launchd ──(every 15 min)──▶ sentinel tick ──┐  single-flight loc
                   writes report.md + result.json → reports/ + ntfy push
 
 qa engine "flow":
-  recon.js (digest)  →  Mimo derives flows (cached)  →  for each flow:
-     N attempts × [ Mimo + Playwright + api_request, hard step cap ]  →  union/dedup
+  api-map.js (real endpoints) + recon.js (digest)  →  Mimo derives flows (cached)  →  for each flow:
+     N attempts × [ Mimo + Playwright + api_request, endpoint map, hard step cap ]  →  union/dedup
   →  UI/UX vision pass (mimo-v2-omni)  →  merge → combined report.html/json
 ```
 
@@ -229,7 +230,7 @@ The brain location is **global** (one brain for all targets): `BRAIN_PATH` (loca
 ## Repo layout
 
 ```
-bin/        sentinel (CLI) · recon.js · pi-ask.js · qa-drive.js · mimo-vision.js · uiux-review.js · merge-flows.js · render-report.js
+bin/        sentinel (CLI) · recon.js · api-map.js · pi-ask.js · qa-drive.js · mimo-vision.js · uiux-review.js · merge-flows.js · render-report.js
 agents/     review.sh · docs-sync.sh · qa.sh · brain-sync.sh
 examples/   ready-to-copy targets.json registries + brain-repo scaffold (see examples/README.md)
 lib/        common.sh  (shared: env, cadence, locking, accessors)
@@ -245,3 +246,32 @@ docs/       DESIGN.md
 MIT — see [LICENSE](LICENSE).
 
 Built by **[Hemanshu Upadhyay](https://github.com/Hemanshu-Upadhyay)** at **[SimbaStack](https://github.com/Simbastack-hq)**.
+
+### Persona missions and UX suggestions
+
+For the `flow` engine, a `critical_flows[]` entry may add `persona`,
+`persona_brief`, `task`, and `guardrails` (strings, with guardrails an array).
+The agent then works as that person through the UI, using the API only afterwards
+to confirm what the UI claimed was saved. Existing plans keep their QA-engineer
+checklists; `ui_steps`, `backend_checks`, and `edge_cases` are optional for missions.
+See [the two-persona example](examples/plans/personas-hotel-pms.json).
+
+`suggest_ux` captures observed friction, evidence, one concrete change, impact,
+screen, URL, step, and a screenshot. Suggestions stay separate from bugs and the
+vision review, do not affect verdicts, and merge across attempts with a `seen` count.
+
+Set `qa.app.flow_pick: "rotate"` to choose the least recently run missions (never-run
+first, ties in plan order), up to `flow_max`. Default `"top"` keeps the first flows.
+`"last": true` schedules a selected flow after the other selected flows. Coverage
+is stored in `var/state/<target>__qa_missions.json`; use unique, stable flow names.
+
+Flow runs also produce local `tickets.json` and `tickets.md` previews, never filing
+those drafts to a tracker. Confirmed bugs and evidence-backed, concrete suggestions
+qualify; `TICKET_BUG_CAP` (5) and `TICKET_UX_CAP` (2) limit new drafts. Overflow and
+repeat findings appear in the digest; `var/state/<target>__qa_ledger.json` tracks
+appearances per run, including capped items. `SUGGEST_JUDGE=1` optionally judges all
+suggestions in one call using `QA_PROVIDER`, `QA_MODEL`, and `QA_THINKING`; failed
+judging is marked unavailable and falls back to the evidence rules. The existing
+optional bug issue-filing configuration remains independent of these previews.
+
+Run offline fixtures with `node --test test/` (or `npm test`).

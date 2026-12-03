@@ -47,6 +47,12 @@ const API_BASE = process.env.QA_API_BASE || ""; // backend API base for assertio
 // QA_AUTH_STORAGE_KEY: a localStorage key (substring) to read a bearer token from when no header was sniffed.
 const AUTH_URL_RE: RegExp = (() => { try { return new RegExp(process.env.QA_AUTH_URL_RE || "/api/"); } catch { return /\/api\//; } })();
 const AUTH_STORAGE_KEY = process.env.QA_AUTH_STORAGE_KEY || "";
+// QA_CAPTURE_HEADERS: comma-separated header NAMES (e.g. "x-property-id") the app's frontend sends to its API
+// alongside Authorization — a tenant/workspace selector, say. Sniffed from the same requests as the auth
+// header and replayed by api_request, so backend checks hit the same tenant the UI is showing. Names only;
+// never use this for secrets that are not already on the frontend's own requests.
+const CAPTURE_HEADERS: string[] = (process.env.QA_CAPTURE_HEADERS || "").split(",").map((h) => h.trim().toLowerCase()).filter((h) => /^[a-z0-9-]+$/.test(h) && h !== "authorization" && h !== "cookie");
+const capturedHeaders: Record<string, string> = {};
 fs.mkdirSync(OUT, { recursive: true });
 
 let browser: Browser | null = null;
@@ -54,7 +60,10 @@ let page: Page | null = null;
 const consoleErrors: string[] = [];
 const pageErrors: string[] = [];
 const failedRequests: string[] = [];
-const bugs: { severity: string; desc: string; call: number }[] = [];
+const bugs: { severity: string; desc: string; evidence?: string; confidence?: string; call: number }[] = [];
+const evidenceBounced = new Set<string>();
+const suggestions: any[] = [];
+let finishBounced = 0;
 const trace: any[] = [];
 let calls = 0;
 let seenErr = 0;
@@ -163,7 +172,7 @@ async function ensurePage(): Promise<Page> {
   page.on("pageerror", (e) => { if (pageErrors.length < 400) pageErrors.push((e.message || String(e)).slice(0, 300)); });
   page.on("requestfailed", (r) => { if (failedRequests.length < 400) { const f = r.failure(); failedRequests.push(`${r.method()} ${r.url().slice(0, 140)} — ${f ? f.errorText : "failed"}`); } });
   // Sniff the frontend's own API auth so api_request can authenticate exactly like the app does.
-  page.on("request", (r) => { try { const a = r.headers()["authorization"]; if (a && AUTH_URL_RE.test(r.url())) capturedAuth = a; } catch {} });
+  page.on("request", (r) => { try { const h = r.headers(); if (!AUTH_URL_RE.test(r.url())) return; const a = h["authorization"]; if (a) capturedAuth = a; for (const k of CAPTURE_HEADERS) if (h[k]) capturedHeaders[k] = h[k]; } catch {} });
   // FOLLOW NEW TABS. `page` used to be pinned to the first tab for the whole run, so any
   // target="_blank" / window.open handoff was invisible: the agent clicked, a tab opened somewhere it
   // could not see, the original tab did not change, and it reported a dead button. That is exactly why
@@ -320,19 +329,26 @@ const textWithShot = (s: string, shotPath: string) => {
 // agent must call finish() (bounds cost + keeps each flow inside the wall-clock cap).
 const overBudgetMsg = () => text("STEP BUDGET EXHAUSTED — do NOT take more actions. Call finish() now with your verdict and a summary of what you found and what broke.");
 
+// Prose that reads like "I found defects". Used to catch a summary full of findings that were never
+// filed via report_bug — deliberately narrow, so a passing summary doesn't trip it.
+const BUG_PROSE = /(\bBUGS?\s*(FOUND|:)|❌|\bCRITICAL\b|\bis (?:completely )?broken\b|\bdoes not (?:work|render|exist|persist)\b|\bnever (?:renders|appears|updates)\b|\bcannot be (?:triggered|created|completed)\b|\bfails? to\b)/i;
+
 function writeReport() {
   if (reportWritten) return;
   reportWritten = true;
   const seen = new Set<string>(); const deduped: any[] = [];
-  for (const b of bugs) { const k = b.desc.toLowerCase().slice(0, 80); if (!seen.has(k)) { seen.add(k); deduped.push({ severity: b.severity, desc: b.desc, step: b.call }); } }
+  for (const b of bugs) { const k = b.desc.toLowerCase().slice(0, 80); if (!seen.has(k)) { seen.add(k); deduped.push({ severity: b.severity, desc: b.desc, evidence: b.evidence || "", confidence: b.confidence || "confirmed", step: b.call }); } }
   const rank: Record<string, number> = { critical: 3, high: 2, medium: 1, low: 0 };
   if (!verdict) verdict = deduped.some((b) => rank[b.severity] >= 2) ? "fail" : (deduped.length || pageErrors.length || consoleErrors.length || failedRequests.length) ? "issues" : "pass";
   if (!summary) summary = `${deduped.length} bug(s); ${consoleErrors.length} console error(s); ${failedRequests.length} failed request(s) across ${calls} tool call(s).`;
   const report = {
     engine: "pi-native", goal: process.env.QA_GOAL || "", base: BASE,
-    steps: trace, bugs: deduped, consoleErrors, pageErrors, failedRequests,
-    cost: "0", verdict, summary, model: process.env.QA_MODEL || "mimo-v2.5-pro",
+    steps: trace, bugs: deduped, suggestions, consoleErrors, pageErrors, failedRequests,
+    cost: "0", verdict, summary, model: process.env.QA_MODEL || "mimo-v2.6-flash",
     incomplete: false,
+    // True when the summary narrates defects that were never filed as findings — those are invisible
+    // downstream, so the merged report has to say so instead of reporting a confident zero.
+    reportingGap: !deduped.length && verdict !== "pass" && BUG_PROSE.test(summary),
   };
   try { fs.writeFileSync(path.join(OUT, "report.json"), JSON.stringify(report, null, 2)); } catch {}
   try { fs.writeFileSync(path.join(OUT, "report.html"), html(report)); } catch {}
@@ -396,6 +412,19 @@ export default function (pi: ExtensionAPI) {
     },
   });
 
+  // Human-readable name of an element, so traces and ticket drafts read "click Continue" not "click #19".
+  // The typed text itself is never recorded here, only the field's label.
+  async function elLabel(p: any, sel: string): Promise<string> {
+    try {
+      return await p.locator(sel).first().evaluate((e: any) => {
+        const own = e.getAttribute("aria-label") || e.getAttribute("placeholder") || e.getAttribute("title") || e.getAttribute("name") || "";
+        const lab = e.labels && e.labels[0] ? e.labels[0].innerText : "";
+        const txt = /^(INPUT|TEXTAREA|SELECT)$/.test(e.tagName) ? "" : (e.innerText || "");
+        return String(lab || own || txt || e.tagName.toLowerCase()).replace(/\s+/g, " ").trim().slice(0, 60);
+      }, undefined, { timeout: 1000 });
+    } catch { return ""; }
+  }
+
   pi.registerTool({
     name: "browser_click", label: "Click",
     description: "Click the element with the given index from the latest browser_snapshot.",
@@ -404,6 +433,7 @@ export default function (pi: ExtensionAPI) {
       const p = await ensurePage(); if (calls >= MAX_CALLS) return overBudgetMsg(); calls++;
       let result: string;
       const sel = `[data-qa-idx="${params.index}"]`;
+      const label = await elLabel(p, sel);
       try { await p.click(sel, { timeout: 6000 }); result = "clicked #" + params.index; }
       catch {
         // Retry ladder for animated / portaled / pointer-intercepted elements (modals, wallet pickers):
@@ -421,7 +451,7 @@ export default function (pi: ExtensionAPI) {
         }
       }
       await p.waitForTimeout(800);
-      trace.push({ n: calls, action: { type: "click", index: params.index }, observation: "", result });
+      trace.push({ n: calls, action: { type: "click", index: params.index, label }, observation: "", result });
       return text(result + drainErrors() + budgetNote());
     },
   });
@@ -433,9 +463,10 @@ export default function (pi: ExtensionAPI) {
     async execute(_id, params: any) {
       const p = await ensurePage(); if (calls >= MAX_CALLS) return overBudgetMsg(); calls++;
       let result: string;
+      const label = await elLabel(p, `[data-qa-idx="${params.index}"]`);
       try { await p.fill(`[data-qa-idx="${params.index}"]`, params.text ?? "", { timeout: 8000 }); result = `typed into #${params.index}`; }
       catch (e: any) { result = "type failed: " + String(e?.message || e).split("\n")[0].slice(0, 160); }
-      trace.push({ n: calls, action: { type: "type", index: params.index }, observation: "", result });
+      trace.push({ n: calls, action: { type: "type", index: params.index, label }, observation: "", result });
       return text(result + drainErrors() + budgetNote());
     },
   });
@@ -490,15 +521,49 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
-    name: "report_bug", label: "Report bug",
-    description: "Record a real defect you found (broken UI, JS/console error, dead control, failed/stuck request, wrong content). Only real defects.",
+    name: "suggest_ux", label: "Suggest UX improvement",
+    description: "Record observed friction in a working task and ONE concrete change; no vague advice or new features. Does not report a bug.",
     parameters: Type.Object({
-      severity: Type.String({ description: "low | medium | high | critical" }),
-      description: Type.String({ description: "concrete, specific bug description" }),
+      screen: Type.String(), friction: Type.String(), evidence: Type.String(), change: Type.String(),
+      kind: Type.Union(["remove", "merge", "rename", "move", "demote", "default", "feedback", "other"].map(k => Type.Literal(k))),
+      impact: Type.Union(["low", "medium", "high"].map(k => Type.Literal(k))),
     }),
     async execute(_id, params: any) {
-      bugs.push({ severity: String(params.severity || "low").toLowerCase(), desc: String(params.description || "").slice(0, 300), call: calls });
-      return text(`recorded bug (${bugs.length} total)`);
+      const p = await ensurePage();
+      let screenshot = `ux-${suggestions.length + 1}.png`;
+      try { await p.screenshot({ path: path.join(OUT, screenshot) }); } catch { screenshot = ""; }
+      suggestions.push({ ...params, url: p.url(), step: calls, screenshot });
+      return text(`recorded UX suggestion (${suggestions.length} total)`);
+    },
+  });
+
+  pi.registerTool({
+    name: "report_bug", label: "Report bug",
+    description: "Record a real defect you OBSERVED (broken UI, JS/console error, dead control, failed/stuck request, wrong content). Requires the evidence you saw, and an honest confidence. Only real defects.",
+    parameters: Type.Object({
+      severity: Type.String({ description: "low | medium | high | critical (critical/high require confidence=confirmed)" }),
+      description: Type.String({ description: "the defect you observed — what is wrong, not why you think it is wrong" }),
+      evidence: Type.String({ description: "the concrete observation proving it: METHOD /path → status, the DOM text you saw, a console line, or the step number of a screenshot. For high/critical, also state the disconfirming check you ran and why the innocent explanation does not hold." }),
+      confidence: Type.String({ description: "confirmed = directly reproduced/observed. suspected = inferred, or reasoning from absence." }),
+    }),
+    async execute(_id, params: any) {
+      const desc = String(params.description || "").slice(0, 300);
+      const evidence = String(params.evidence || "").trim().slice(0, 400);
+      let confidence = String(params.confidence || "").toLowerCase().startsWith("conf") ? "confirmed" : "suspected";
+      let severity = String(params.severity || "low").toLowerCase();
+      const key = desc.toLowerCase().slice(0, 80);
+
+      // Evidence is the whole point — a finding with none is the shape that produced this run's two
+      // false CRITICALs. Bounce it once; if the model insists, record it as suspected rather than
+      // deadlocking the run.
+      if (!evidence && !evidenceBounced.has(key)) {
+        evidenceBounced.add(key);
+        return text("REJECTED — no evidence given. Re-file this bug with `evidence` = the exact observation that proves it (METHOD /path → status code, the text you saw on the page, or a console line). If you cannot point at an observation you actually made, do not file it.");
+      }
+      // An inferred cause cannot be a critical. Downgrade rather than drop: the finding may still be real.
+      if (confidence !== "confirmed" && (severity === "critical" || severity === "high")) severity = "medium";
+      bugs.push({ severity, desc, evidence: evidence || "(none given)", confidence, call: calls });
+      return text(`recorded bug (${bugs.length} total)${confidence === "suspected" ? " — filed as SUSPECTED, so it will not be escalated; confirm it if you can" : ""}`);
     },
   });
 
@@ -544,7 +609,7 @@ export default function (pi: ExtensionAPI) {
         // fetch from INSIDE the page → inherits the app origin + auth. Prefer the sniffed header; else read a
         // bearer token from localStorage (configured key first, then the Supabase default shape). Bearer is
         // attached ONLY when allowAuth (trusted destination); cookies (credentials:include) are origin-scoped anyway.
-        res = await p.evaluate(async ({ url, method, body, auth, storageKey, allowAuth, readOnly }: any) => {
+        res = await p.evaluate(async ({ url, method, body, auth, storageKey, allowAuth, readOnly, extra }: any) => {
           let authHeader = allowAuth ? (auth || "") : "";
           if (!authHeader && allowAuth) {
             // Pull an access token out of common localStorage shapes (Supabase, Zustand-persist, plain JWT).
@@ -570,12 +635,13 @@ export default function (pi: ExtensionAPI) {
           }
           const headers: any = { "Content-Type": "application/json" };
           if (authHeader) headers["Authorization"] = authHeader;
+          if (allowAuth) for (const k of Object.keys(extra || {})) headers[k] = extra[k];
           // In read-only PR mode don't FOLLOW redirects: a preview-origin GET that 302s to an
           // internal host would otherwise be chased by fetch, escaping the origin confinement.
           const r = await fetch(url, { method, headers, body, credentials: "include", redirect: readOnly ? "manual" : "follow" });
           const t = await r.text();
           return { status: r.status, body: t.slice(0, 2500) };
-        }, { url, method, body, auth: capturedAuth, storageKey: AUTH_STORAGE_KEY, allowAuth, readOnly });
+        }, { url, method, body, auth: capturedAuth, storageKey: AUTH_STORAGE_KEY, allowAuth, readOnly, extra: capturedHeaders });
       } catch (e: any) { res = { status: 0, body: "request failed: " + (e?.message || e) }; }
       trace.push({ n: calls, action: { type: "api" }, observation: `${method} ${rawPath} → ${res.status}`, result: String(res.body).slice(0, 200) });
       return text(`API ${method} ${url} → HTTP ${res.status}\n${res.body}${budgetNote()}`);
@@ -590,8 +656,17 @@ export default function (pi: ExtensionAPI) {
       summary: Type.String(),
     }),
     async execute(_id, params: any) {
-      verdict = String(params.verdict || "").toLowerCase() || verdict;
-      summary = String(params.summary || "") || summary;
+      const v = String(params.verdict || "").toLowerCase() || verdict;
+      const s = String(params.summary || "") || summary;
+
+      // The prose-only-findings failure: an agent writes "❌ BUGS FOUND: 1. CRITICAL …" into the summary
+      // and never calls report_bug, so merge-flows sees zero bugs and the developer sees none. Observed
+      // on 3 of 4 flow attempts in one run. Bounce once, while there is still budget to file them.
+      if (!bugs.length && v !== "pass" && BUG_PROSE.test(s) && calls < MAX_CALLS && finishBounced < 1) {
+        finishBounced++;
+        return text("NOT FINISHED — your summary describes defects but you filed 0 via report_bug. The report is built ONLY from report_bug calls; everything in this summary is discarded. File each defect now with report_bug (severity, description, evidence, confidence), then call finish again.");
+      }
+      verdict = v; summary = s;
       writeReport();
       return text("QA report written. You may stop now.");
     },
