@@ -33,6 +33,12 @@ const API_BASE = process.env.QA_API_BASE || ""; // backend API base for assertio
 // QA_AUTH_STORAGE_KEY: a localStorage key (substring) to read a bearer token from when no header was sniffed.
 const AUTH_URL_RE: RegExp = (() => { try { return new RegExp(process.env.QA_AUTH_URL_RE || "/api/"); } catch { return /\/api\//; } })();
 const AUTH_STORAGE_KEY = process.env.QA_AUTH_STORAGE_KEY || "";
+// QA_CAPTURE_HEADERS: comma-separated header NAMES (e.g. "x-property-id") the app's frontend sends to its API
+// alongside Authorization — a tenant/workspace selector, say. Sniffed from the same requests as the auth
+// header and replayed by api_request, so backend checks hit the same tenant the UI is showing. Names only;
+// never use this for secrets that are not already on the frontend's own requests.
+const CAPTURE_HEADERS: string[] = (process.env.QA_CAPTURE_HEADERS || "").split(",").map((h) => h.trim().toLowerCase()).filter((h) => /^[a-z0-9-]+$/.test(h) && h !== "authorization" && h !== "cookie");
+const capturedHeaders: Record<string, string> = {};
 fs.mkdirSync(OUT, { recursive: true });
 
 let browser: Browser | null = null;
@@ -42,6 +48,7 @@ const pageErrors: string[] = [];
 const failedRequests: string[] = [];
 const bugs: { severity: string; desc: string; evidence?: string; confidence?: string; call: number }[] = [];
 const evidenceBounced = new Set<string>();
+const suggestions: any[] = [];
 let finishBounced = 0;
 const trace: any[] = [];
 let calls = 0;
@@ -118,7 +125,7 @@ async function ensurePage(): Promise<Page> {
   page.on("pageerror", (e) => { if (pageErrors.length < 400) pageErrors.push((e.message || String(e)).slice(0, 300)); });
   page.on("requestfailed", (r) => { if (failedRequests.length < 400) { const f = r.failure(); failedRequests.push(`${r.method()} ${r.url().slice(0, 140)} — ${f ? f.errorText : "failed"}`); } });
   // Sniff the frontend's own API auth so api_request can authenticate exactly like the app does.
-  page.on("request", (r) => { try { const a = r.headers()["authorization"]; if (a && AUTH_URL_RE.test(r.url())) capturedAuth = a; } catch {} });
+  page.on("request", (r) => { try { const h = r.headers(); if (!AUTH_URL_RE.test(r.url())) return; const a = h["authorization"]; if (a) capturedAuth = a; for (const k of CAPTURE_HEADERS) if (h[k]) capturedHeaders[k] = h[k]; } catch {} });
   // Web3 dApp QA: inject an UNFUNDED burner wallet at window.ethereum (key stays in Node, txs are NEVER
   // broadcast) plus any gate stubs, BEFORE the first navigation so wagmi/ethers see the wallet at load.
   if (process.env.WEB3_ENABLED === "1") {
@@ -264,8 +271,8 @@ function writeReport() {
   if (!summary) summary = `${deduped.length} bug(s); ${consoleErrors.length} console error(s); ${failedRequests.length} failed request(s) across ${calls} tool call(s).`;
   const report = {
     engine: "pi-native", goal: process.env.QA_GOAL || "", base: BASE,
-    steps: trace, bugs: deduped, consoleErrors, pageErrors, failedRequests,
-    cost: "0", verdict, summary, model: process.env.QA_MODEL || "mimo-v2.5-pro",
+    steps: trace, bugs: deduped, suggestions, consoleErrors, pageErrors, failedRequests,
+    cost: "0", verdict, summary, model: process.env.QA_MODEL || "mimo-v2.6-flash",
     incomplete: false,
     // True when the summary narrates defects that were never filed as findings — those are invisible
     // downstream, so the merged report has to say so instead of reporting a confident zero.
@@ -414,6 +421,23 @@ export default function (pi: ExtensionAPI) {
   });
 
   pi.registerTool({
+    name: "suggest_ux", label: "Suggest UX improvement",
+    description: "Record observed friction in a working task and ONE concrete change; no vague advice or new features. Does not report a bug.",
+    parameters: Type.Object({
+      screen: Type.String(), friction: Type.String(), evidence: Type.String(), change: Type.String(),
+      kind: Type.Union(["remove", "merge", "rename", "move", "demote", "default", "feedback", "other"].map(k => Type.Literal(k))),
+      impact: Type.Union(["low", "medium", "high"].map(k => Type.Literal(k))),
+    }),
+    async execute(_id, params: any) {
+      const p = await ensurePage();
+      let screenshot = `ux-${suggestions.length + 1}.png`;
+      try { await p.screenshot({ path: path.join(OUT, screenshot) }); } catch { screenshot = ""; }
+      suggestions.push({ ...params, url: p.url(), step: calls, screenshot });
+      return text(`recorded UX suggestion (${suggestions.length} total)`);
+    },
+  });
+
+  pi.registerTool({
     name: "report_bug", label: "Report bug",
     description: "Record a real defect you OBSERVED (broken UI, JS/console error, dead control, failed/stuck request, wrong content). Requires the evidence you saw, and an honest confidence. Only real defects.",
     parameters: Type.Object({
@@ -485,7 +509,7 @@ export default function (pi: ExtensionAPI) {
         // fetch from INSIDE the page → inherits the app origin + auth. Prefer the sniffed header; else read a
         // bearer token from localStorage (configured key first, then the Supabase default shape). Bearer is
         // attached ONLY when allowAuth (trusted destination); cookies (credentials:include) are origin-scoped anyway.
-        res = await p.evaluate(async ({ url, method, body, auth, storageKey, allowAuth, readOnly }: any) => {
+        res = await p.evaluate(async ({ url, method, body, auth, storageKey, allowAuth, readOnly, extra }: any) => {
           let authHeader = allowAuth ? (auth || "") : "";
           if (!authHeader && allowAuth) {
             // Pull an access token out of common localStorage shapes (Supabase, Zustand-persist, plain JWT).
@@ -511,12 +535,13 @@ export default function (pi: ExtensionAPI) {
           }
           const headers: any = { "Content-Type": "application/json" };
           if (authHeader) headers["Authorization"] = authHeader;
+          if (allowAuth) for (const k of Object.keys(extra || {})) headers[k] = extra[k];
           // In read-only PR mode don't FOLLOW redirects: a preview-origin GET that 302s to an
           // internal host would otherwise be chased by fetch, escaping the origin confinement.
           const r = await fetch(url, { method, headers, body, credentials: "include", redirect: readOnly ? "manual" : "follow" });
           const t = await r.text();
           return { status: r.status, body: t.slice(0, 2500) };
-        }, { url, method, body, auth: capturedAuth, storageKey: AUTH_STORAGE_KEY, allowAuth, readOnly });
+        }, { url, method, body, auth: capturedAuth, storageKey: AUTH_STORAGE_KEY, allowAuth, readOnly, extra: capturedHeaders });
       } catch (e: any) { res = { status: 0, body: "request failed: " + (e?.message || e) }; }
       trace.push({ n: calls, action: { type: "api" }, observation: `${method} ${rawPath} → ${res.status}`, result: String(res.body).slice(0, 200) });
       return text(`API ${method} ${url} → HTTP ${res.status}\n${res.body}${budgetNote()}`);

@@ -246,3 +246,32 @@ docs/       DESIGN.md
 MIT — see [LICENSE](LICENSE).
 
 Built by **[Hemanshu Upadhyay](https://github.com/Hemanshu-Upadhyay)** at **[SimbaStack](https://github.com/Simbastack-hq)**.
+
+### Persona missions and UX suggestions
+
+For the `flow` engine, a `critical_flows[]` entry may add `persona`,
+`persona_brief`, `task`, and `guardrails` (strings, with guardrails an array).
+The agent then works as that person through the UI, using the API only afterwards
+to confirm what the UI claimed was saved. Existing plans keep their QA-engineer
+checklists; `ui_steps`, `backend_checks`, and `edge_cases` are optional for missions.
+See [the two-persona example](examples/plans/personas-hotel-pms.json).
+
+`suggest_ux` captures observed friction, evidence, one concrete change, impact,
+screen, URL, step, and a screenshot. Suggestions stay separate from bugs and the
+vision review, do not affect verdicts, and merge across attempts with a `seen` count.
+
+Set `qa.app.flow_pick: "rotate"` to choose the least recently run missions (never-run
+first, ties in plan order), up to `flow_max`. Default `"top"` keeps the first flows.
+`"last": true` schedules a selected flow after the other selected flows. Coverage
+is stored in `var/state/<target>__qa_missions.json`; use unique, stable flow names.
+
+Flow runs also produce local `tickets.json` and `tickets.md` previews, never filing
+those drafts to a tracker. Confirmed bugs and evidence-backed, concrete suggestions
+qualify; `TICKET_BUG_CAP` (5) and `TICKET_UX_CAP` (2) limit new drafts. Overflow and
+repeat findings appear in the digest; `var/state/<target>__qa_ledger.json` tracks
+appearances per run, including capped items. `SUGGEST_JUDGE=1` optionally judges all
+suggestions in one call using `QA_PROVIDER`, `QA_MODEL`, and `QA_THINKING`; failed
+judging is marked unavailable and falls back to the evidence rules. The existing
+optional bug issue-filing configuration remains independent of these previews.
+
+Run offline fixtures with `node --test test/` (or `npm test`).

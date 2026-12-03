@@ -1,0 +1,21 @@
+{
+  "product": "Example property management app",
+  "domain": "Hospitality",
+  "critical_flows": [
+    {
+      "name": "Find an arriving guest",
+      "persona": "Front desk",
+      "persona_brief": "Works a busy reception desk, knows guest names and arrival dates, and uses visible labels rather than technical identifiers.",
+      "task": "Find today's arriving guest and check which room is assigned.",
+      "guardrails": ["Do not change reservation or payment data.", "Do not export guest information or leave the app."],
+      "ui_steps": ["Open arrivals", "Find a guest", "Read the assigned room"]
+    },
+    {
+      "name": "Review tomorrow's occupancy",
+      "persona": "Duty manager",
+      "persona_brief": "Plans staffing from occupancy summaries and wants a quick view of tomorrow without knowing the application's internal terminology.",
+      "task": "Show me how busy we will be tomorrow so I can plan the shift.",
+      "guardrails": ["Do not change rates, inventory, or reservations.", "Do not send notifications or download guest data."]
+    }
+  ]
+}

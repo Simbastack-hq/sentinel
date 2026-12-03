@@ -54,6 +54,9 @@ fi
 # (substring) holding a bearer token as a fallback. Lets non-Supabase / non-/api/ apps be asserted too.
 auth_capture_url_re="$(jq -r --arg t "$TARGET" '.targets[$t].agents.qa.app.auth.capture_url_re // ""' "$TARGETS_JSON" 2>/dev/null)"
 auth_storage_key="$(jq -r --arg t "$TARGET" '.targets[$t].agents.qa.app.auth.storage_key // ""' "$TARGETS_JSON" 2>/dev/null)"
+# capture_headers = header NAMES the frontend sends with its API calls (e.g. a tenant selector) that
+# api_request must replay so backend checks hit the same tenant the UI shows.
+auth_capture_headers="$(jq -r --arg t "$TARGET" '.targets[$t].agents.qa.app.auth.capture_headers // [] | join(",")' "$TARGETS_JSON" 2>/dev/null)"
 aux_ports="$(jq -r --arg t "$TARGET" '.targets[$t].agents.qa.app.aux_ports[]? // empty' "$TARGETS_JSON" 2>/dev/null | tr '\n' ' ')"
 all_ports="$port $aux_ports"
 # Login (optional): targets.json references env-var NAMES; the secrets live only in config/sentinel.env and are
@@ -308,10 +311,16 @@ EOF
     [ -n "$endpoint_map" ] && echo "endpoint map: $(printf '%s\n' "$endpoint_map" | grep -c '^[A-Z]') routes extracted"
     nflows="$(jq -r '.critical_flows|length' "$plan" 2>/dev/null || echo 0)"
     maxflows="${FLOW_MAX:-2}"; n=$(( nflows < maxflows ? nflows : maxflows ))
-    echo "plan: $(jq -r '.product // "?"' "$plan") — deep-testing top $n of $nflows flows"
+    echo "plan: $(jq -r '.product // "?"' "$plan") — deep-testing $n of $nflows flows"
     : "${api_base:=http://$host:${aux_ports%% *}}"
-    i=0
-    while [ "$i" -lt "$n" ]; do
+    flow_pick="$(t_app "$TARGET" flow_pick)"; : "${flow_pick:=top}"
+    mission_state="$VAR/state/${TARGET}__qa_missions.json"
+    if [ "$flow_pick" = rotate ]; then
+      chosen="$(node "$SENTINEL_HOME/bin/mission-pick.js" pick "$plan" "$mission_state" "$n")"
+    else
+      chosen="$(jq -c --argjson n "$n" '[.critical_flows | to_entries[] | select(.key < $n)] | sort_by(.value.last == true) | map(.key)' "$plan")"
+    fi
+    for i in $(printf '%s' "$chosen" | jq -r '.[]'); do
       fname="$(jq -r ".critical_flows[$i].name" "$plan")"
       fwhy="$(jq -r ".critical_flows[$i].why // \"\"" "$plan")"
       # The model sometimes emits a STRING where the schema says array (observed: backend_checks:
@@ -322,8 +331,17 @@ EOF
       fbe="$(jq -r ".critical_flows[$i].backend_checks | $as_list | join(\" ; \")" "$plan" 2>/dev/null)"
       fec="$(jq -r ".critical_flows[$i].edge_cases | $as_list | join(\" ; \")" "$plan" 2>/dev/null)"
       echo "▶ flow $((i+1))/$n: $fname  (${FLOW_ATTEMPTS:-2} attempt(s) — findings unioned)"
+      persona="$(jq -r ".critical_flows[$i].persona // \"\"" "$plan")"
+      intro="You are an autonomous QA engineer executing ONE end-to-end test flow on a REAL web app you are already logged into. Drive it to completion and VERIFY the outcome on BOTH the UI and the BACKEND API."
+      if [ -n "$persona" ]; then
+        intro="USER-MODE: You are $persona doing a real task on a real web app through the UI only, the way a real user would. Find controls by reading the screen. Do not use api_request to do the work; use it only afterwards to confirm what the UI claimed was saved.
+PERSONA BRIEF: $(jq -r ".critical_flows[$i].persona_brief // \"\"" "$plan")
+TASK: $(jq -r ".critical_flows[$i].task // .critical_flows[$i].name" "$plan")
+HARD RULES — never violate these guardrails:
+$(jq -r ".critical_flows[$i].guardrails // [] | .[] | \"- \" + ." "$plan")"
+      fi
       read -r -d '' fprompt <<EOF
-You are an autonomous QA engineer executing ONE end-to-end test flow on a REAL web app you are already logged into. Drive it to completion and VERIFY the outcome on BOTH the UI and the BACKEND API.
+$intro
 ${prerun_context:+
 === VERIFIED GROUND TRUTH (measured outside the app, before this run) ===
 $prerun_context
@@ -354,6 +372,15 @@ EVIDENCE DISCIPLINE — your report is judged on this:
 
 HOW YOUR REPORT IS BUILT: only report_bug calls become findings. Anything that appears solely in your finish summary is DISCARDED and the developer never sees it. File each defect with report_bug the moment you find it — do not save them for the summary.
 
+EOF
+      if [ -n "$persona" ]; then
+        read -r -d '' method <<EOF
+Do the task through the UI. Optional UI steps and edge cases are context; guardrails take priority. Only afterwards use api_request to confirm what the UI claimed was saved.
+File defects with report_bug as above. When the task works but is harder than it should be, call suggest_ux: hunting for a control, extra steps, unclear labels, missing feedback, backtracking, wrong common-case defaults, or clutter. Cite what you ACTUALLY observed (steps, exact labels, counts). Propose ONE concrete change: remove, merge, rename, move, demote, change a default, or add missing feedback. No vague advice such as "improve the UX" and no new features. Suggestions are separate from bugs and do not change the verdict.
+When done or blocked, call finish with verdict pass|issues|fail and the task outcome. Stay within this app's origin.
+EOF
+      else
+        read -r -d '' method <<EOF
 Work the BACKEND CHECKS and EDGE CASES above as a MANDATORY CHECKLIST — attempt every one and report its result. Be SKEPTICAL: assume something is broken until you have proven it works.
 Method: perform each UI step (click/type/upload/navigate). After EVERY create or update, do BOTH:
   (a) api_request to confirm the backend truly persisted it (record fields, status transitions, availability/inventory counts), and
@@ -362,6 +389,10 @@ A mismatch between what the API/backend holds and what the UI shows is a BUG. A 
 Do NOT conclude the flow "works" without having run each backend check AND seen the UI update consistently. When the checklist is done (or you are blocked), call finish with verdict pass|issues|fail and a summary that states the result of each backend check and edge case.
 Stay within this app's origin. Be thorough, skeptical, and persistent — this is a DEEP flow test, not a click-around.
 EOF
+      fi
+      fprompt="$fprompt
+
+$method"
       a=1
       while [ "$a" -le "${FLOW_ATTEMPTS:-2}" ]; do
         fdir="$qadir/flow-$i-a$a"; mkdir -p "$fdir"
@@ -369,22 +400,26 @@ EOF
         QA_OUT="$fdir" QA_BASE="$qa_base" QA_GOAL="$fname" QA_API_BASE="$api_base" \
         QA_MODEL="$QA_MODEL" QA_MAX_TOOLCALLS="${FLOW_STEPS:-90}" QA_HEADLESS="$QA_HEADLESS" \
         QA_LOGIN_EMAIL="$login_email" QA_LOGIN_PASSWORD="$login_pw" QA_LOGIN_PATH="$login_path" QA_START_PATH="$start_path" \
-        QA_AUTH_URL_RE="$auth_capture_url_re" QA_AUTH_STORAGE_KEY="$auth_storage_key" QA_SEED_STORAGE="$qa_seed_storage" QA_API_READONLY="${PRQA:-}" \
+        QA_AUTH_URL_RE="$auth_capture_url_re" QA_CAPTURE_HEADERS="$auth_capture_headers" QA_AUTH_STORAGE_KEY="$auth_storage_key" QA_SEED_STORAGE="$qa_seed_storage" QA_API_READONLY="${PRQA:-}" \
         QA_SNAP_MAX="$qa_snap_max" \
         WEB3_ENABLED="$web3_on" WEB3_RPC="$web3_rpc" WEB3_CHAIN_ID="$web3_chain" WEB3_WL_KEY="$web3_wl_key" WEB3_STUBS="$web3_stubs" WEB3_PK="$web3_pk" WEB3_ALLOW_FUNDED="$web3_allow_funded_flag" WEB3_ALLOW_BROADCAST="$web3_allow_broadcast_flag" WEB3_BC_CHAIN_ID="$web3_bc_chain" WEB3_BC_RPC="$web3_bc_rpc" \
         run_to "$CMD_TIMEOUT" ${QA_NET_GROUP:+"$SENTINEL_HOME/bin/qa-net-jail" "$QA_NET_GROUP"} pi -p -nbt --no-session -e "$ext" \
-          --tools browser_snapshot,browser_click,browser_type,browser_upload,browser_navigate,browser_scroll,api_request,report_bug,finish \
+          --tools browser_snapshot,browser_click,browser_type,browser_upload,browser_navigate,browser_scroll,api_request,report_bug,suggest_ux,finish \
           --provider "$QA_PROVIDER" --model "$QA_MODEL" --thinking "$QA_THINKING" --mode json \
-          "$fprompt" > "$fdir/pi.jsonl" 2>>"$rd/run.log" || echo "warn: flow $i attempt $a nonzero exit"
+          "$fprompt" < /dev/null > "$fdir/pi.jsonl" 2>>"$rd/run.log" || echo "warn: flow $i attempt $a nonzero exit"
         if [ -f "$fdir/report.json" ]; then
           fc="$(jq -s '[.[]|select(.type=="message_end" and .message.role=="assistant")|.message.usage.cost.total // 0]|add // 0' "$fdir/pi.jsonl" 2>/dev/null)"
           [ -n "$fc" ] && { ftmp="$(mktemp)"; jq --arg c "$fc" '.cost=$c' "$fdir/report.json" > "$ftmp" && mv "$ftmp" "$fdir/report.json"; }
         fi
         a=$((a + 1))
       done
-      i=$((i + 1))
     done
-    node "$SENTINEL_HOME/bin/merge-flows.js" "$qadir" "$plan" >>"$rd/run.log" 2>&1 || echo "warn: merge-flows failed"
+    QA_MODEL="$QA_MODEL" node "$SENTINEL_HOME/bin/merge-flows.js" "$qadir" "$plan" >>"$rd/run.log" 2>&1 || echo "warn: merge-flows failed"
+    if [ "$flow_pick" = rotate ] && [ -f "$qadir/flows.json" ]; then
+      node "$SENTINEL_HOME/bin/mission-pick.js" record "$mission_state" "$qadir/flows.json" >>"$rd/run.log" 2>&1
+      tmp="$(mktemp)"
+      jq --slurpfile state "$mission_state" --slurpfile plan "$plan" '.missionCoverage = [$plan[0].critical_flows[] | {name, persona} + ($state[0][.name] // {last_run:null,runs:0,last_verdict:null})]' "$qadir/report.json" > "$tmp" && mv "$tmp" "$qadir/report.json"
+    fi
     ;;
   pi-native)
     ext="$SENTINEL_HOME/pi-ext/qa-browser/index.ts"
@@ -411,13 +446,13 @@ EOF
     QA_OUT="$qadir" QA_BASE="$qa_base" QA_SAMPLE="$sample" QA_GOAL="$goal" \
     QA_MODEL="$QA_MODEL" QA_MAX_TOOLCALLS="$((steps * 2))" QA_HEADLESS="$QA_HEADLESS" \
     QA_LOGIN_EMAIL="$login_email" QA_LOGIN_PASSWORD="$login_pw" QA_LOGIN_PATH="$login_path" QA_START_PATH="$start_path" \
-    QA_AUTH_URL_RE="$auth_capture_url_re" QA_AUTH_STORAGE_KEY="$auth_storage_key" QA_SEED_STORAGE="$qa_seed_storage" QA_API_READONLY="${PRQA:-}" \
+    QA_AUTH_URL_RE="$auth_capture_url_re" QA_CAPTURE_HEADERS="$auth_capture_headers" QA_AUTH_STORAGE_KEY="$auth_storage_key" QA_SEED_STORAGE="$qa_seed_storage" QA_API_READONLY="${PRQA:-}" \
     QA_SNAP_MAX="$qa_snap_max" \
     WEB3_ENABLED="$web3_on" WEB3_RPC="$web3_rpc" WEB3_CHAIN_ID="$web3_chain" WEB3_WL_KEY="$web3_wl_key" WEB3_STUBS="$web3_stubs" WEB3_PK="$web3_pk" WEB3_ALLOW_FUNDED="$web3_allow_funded_flag" WEB3_ALLOW_BROADCAST="$web3_allow_broadcast_flag" WEB3_BC_CHAIN_ID="$web3_bc_chain" WEB3_BC_RPC="$web3_bc_rpc" \
     run_to "$CMD_TIMEOUT" ${QA_NET_GROUP:+"$SENTINEL_HOME/bin/qa-net-jail" "$QA_NET_GROUP"} pi -p -nbt --no-session -e "$ext" \
       --tools browser_snapshot,browser_click,browser_type,browser_upload,browser_navigate,browser_scroll,report_bug,finish \
       --provider "$QA_PROVIDER" --model "$QA_MODEL" --thinking "$QA_THINKING" --mode json \
-      "$qprompt" > "$pilog" 2>>"$rd/run.log" || echo "warn: pi-native nonzero exit"
+      "$qprompt" < /dev/null > "$pilog" 2>>"$rd/run.log" || echo "warn: pi-native nonzero exit"
     # The extension writes report.json; inject the total agent cost parsed from pi's JSONL.
     if [ -f "$qadir/report.json" ]; then
       cost="$(jq -s '[.[]|select(.type=="message_end" and .message.role=="assistant")|.message.usage.cost.total // 0]|add // 0' "$pilog" 2>/dev/null)"
@@ -495,13 +530,18 @@ if [ "$(t_app "$TARGET" uiux_review)" != false ]; then
   [ -f "$qadir/uiux.json" ] && uiux_count="$(jq -r '.totalFindings // 0' "$qadir/uiux.json" 2>/dev/null)"; [ "$uiux_count" -eq "$uiux_count" ] 2>/dev/null || uiux_count=0
 fi
 
+if [ "$engine" = flow ]; then
+  VAR="$VAR" QA_HEAD="$head" QA_PROVIDER="$QA_PROVIDER" QA_MODEL="$QA_MODEL" QA_THINKING="$QA_THINKING" \
+    node "$SENTINEL_HOME/bin/ticket-drafts.js" "$qadir" "$TARGET" >>"$rd/run.log" 2>&1 || echo "warn: ticket-drafts failed"
+fi
+
 verdict="$(jq -r '.verdict // "unknown"' "$rep")"; bugs="$(jq -r '.bugs | length' "$rep")"; cost="$(jq -r '.cost // ""' "$rep")"
 summary="$(jq -r '.summary // ""' "$rep")"
 case "$verdict" in pass) v=pass;; fail) v=fail;; *) v=issues;; esac
 
 {
   echo "# QA — $TARGET"
-  echo; echo "- verdict: **$v**  •  functional bugs: **$bugs**  •  UI/UX findings: **${uiux_count:-0}**  •  steps: $(jq -r '.steps|length' "$rep")  •  model: $QA_MODEL${cost:+  •  cost: \$$cost}"
+  echo; echo "- verdict: **$v**  •  functional bugs: **$bugs**  •  UX suggestions: $(jq -r '(.suggestions // []) | length' "$rep")  •  UI/UX findings: **${uiux_count:-0}**  •  steps: $(jq -r '.steps|length' "$rep")  •  model: $QA_MODEL${cost:+  •  cost: \$$cost}"
   if [ "$remote_mode" = 1 ]; then echo "- app: $qa_base (remote)  •  engine: $engine  •  HEAD: \`${head:0:7}\`"; else echo "- app: \`$start_cmd\` on 127.0.0.1:$port  •  engine: $engine  •  HEAD: \`${head:0:7}\`"; fi
   echo "- screenshots + trace: \`$qadir/report.html\`"
   echo; echo "## Summary"; echo "$summary"
@@ -531,6 +571,9 @@ case "$verdict" in pass) v=pass;; fail) v=fail;; *) v=issues;; esac
     echo; echo "## UI/UX review — vision (mimo-v2-omni)"
     echo "$uiux_count design/usability findings across $(jq -r '.screens|length' "$qadir/uiux.json") screens (visual hierarchy, spacing, contrast/WCAG, typography, states, consistency):"
     jq -r '.screens[] | select(.findings|length>0) | "\n**\(.screen)** — _\(.summary)_", (.findings[] | "- [\(.severity)/\(.dimension)] **\(.title)** — \(.detail) → _\(.recommendation)_")' "$qadir/uiux.json" 2>/dev/null
+  fi
+  if [ "$engine" = flow ]; then
+    node "$SENTINEL_HOME/bin/qa-report-sections.js" "$qadir"
   fi
   echo; echo "## Action trace"
   jq -r '.steps[] | "\(.n). \(.action.type)\(if .action.index!=null then " #\(.action.index)" else "" end) — \(.observation // "")"' "$rep" 2>/dev/null | head -40

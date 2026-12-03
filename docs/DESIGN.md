@@ -183,3 +183,46 @@ sensitive internal services.
 
 ## 8. Deliberately out of scope (for now)
 Auto-merge, fully autonomous fix loops, a web dashboard, parallel ticks, and seeding proprietary work repos by default — each an earned later capability; security and durability come first.
+
+## Persona missions, rotation, and local ticket drafts
+
+A flow with `persona` switches to a USER-MODE prompt: `persona_brief` supplies
+context, `task` supplies the job, and `guardrails[]` supplies hard rules. The agent
+finds controls from the screen and completes the job through the UI; API requests
+only confirm the UI's saved-state claims afterwards. Ground truth, endpoint paths,
+and defect evidence rules are retained. Flows without `persona` keep their existing
+QA checklist. See `examples/plans/personas-hotel-pms.json` for two read-only missions.
+
+The browser extension's `suggest_ux` tool records observed friction and one concrete
+change with `kind` (remove, merge, rename, move, demote, default, feedback, other),
+`impact`, evidence, screen, current URL, step, and screenshot. The same report-writing
+and shutdown hooks persist bugs and suggestions; suggestions neither count as bugs
+nor satisfy the unfiled-defect finish guard. Merge normalizes screen paths (numeric,
+UUID, and ObjectId segments plus queries), kind, and the first eight significant
+change words. Each distinct attempt contributes at most one to `seen`; first evidence
+wins. Flow, persona, attempt, and relative screenshot paths survive merging.
+
+`qa.app.flow_pick` defaults to `top`. `rotate` invokes `bin/mission-pick.js` to choose
+never-run missions first, then oldest `last_run`, breaking ties by plan order.
+Selection happens before selected `last:true` missions move to the end. Directory
+indices remain plan indices. After merging, the state mapping at
+`$VAR/state/<target>__qa_missions.json` records one run and verdict per selected flow,
+and reports show coverage for the whole plan. Stable unique mission names are keys.
+
+After the vision pass, `bin/ticket-drafts.js` writes only local previews and the
+per-target ledger. Vision currently writes `uiux.json`, not `report.json`, and remains
+separate. Bugs require explicit confirmed confidence; suggestions require evidence,
+a concrete change and a supported kind other than `other`. Optional `SUGGEST_JUDGE=1`
+uses one `pi-ask.js` batch with the QA model settings to check grounding, specificity,
+subtractive/clarifying changes, and common paths. Rejections are excluded; unavailable
+or malformed judging falls back to deterministic gates. Tests inject a stub judge
+and never invoke a model.
+
+Drafts include persona, flow, up to 15 actions from the finding's attempt through its
+step, evidence, expected/actual or friction/change, screenshot, fingerprint, and
+`QA_HEAD`. Severity/impact then `seen` determine priority under `TICKET_BUG_CAP=5`
+and `TICKET_UX_CAP=2`. The ledger records first/last seen, runs seen, and new/seen-again
+status, counting each fingerprint once per run. Repeats and capped findings enter
+the digest rather than new drafts. No draft is submitted to any tracker; the existing
+bug-filing path remains independent. Markdown and HTML show UX suggestions, would-file
+titles, digest count, and rotation coverage.

@@ -5,7 +5,7 @@
 const { spawn } = require('child_process');
 
 function parseArgs(argv) {
-  const o = { provider: 'xiaomi', model: 'mimo-v2.5-pro', thinking: 'medium', timeout: 120 };
+  const o = { provider: 'xiaomi', model: 'mimo-v2.6-flash', thinking: 'medium', timeout: 120 };
   const rest = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];

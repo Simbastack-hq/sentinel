@@ -36,7 +36,7 @@ mkdir -p "$RUNS" "$STATE" "$LOCKS" "$REPORTS"
 : "${DOCS_ENGINE:=claude}"; : "${CLAUDE_PERMISSION_MODE:=acceptEdits}"; : "${ENABLE_DOCS_PR:=0}"
 : "${BRAIN_PATH:=}"; : "${BRAIN_GITHUB:=Simbastack-hq/simbastack-brain}"; : "${BRAIN_BASE:=main}"; : "${ENABLE_BRAIN_PR:=0}"
 : "${MAX_BRAIN_DIFF_CHARS:=80000}"; : "${BRAIN_MIN_DIFF_LINES:=8}"
-: "${QA_PROVIDER:=xiaomi}"; : "${QA_MODEL:=mimo-v2.5-pro}"; : "${QA_THINKING:=medium}"; : "${QA_HEADLESS:=1}"; : "${QA_ENGINE:=node-loop}"
+: "${QA_PROVIDER:=xiaomi}"; : "${QA_MODEL:=mimo-v2.6-flash}"; : "${QA_THINKING:=medium}"; : "${QA_HEADLESS:=1}"; : "${QA_ENGINE:=node-loop}"
 : "${DRY_RUN:=0}"
 
 # NTFY_TOPIC comes from config/sentinel.env — Sentinel is fully self-contained.
