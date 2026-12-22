@@ -158,6 +158,17 @@ reach into internal networks** (no cloud-metadata endpoint, no private-subnet se
 built for public preview deployments; don't point it at an environment where the QA box can see
 sensitive internal services.
 
+## 5e. pr-demo: demo videos behind a person's approval
+
+Operator guide: [`PR-DEMO.md`](PR-DEMO.md). The decisions worth knowing before changing it:
+
+- **Models propose, plain code records.** Claude explores with four browser tools and returns a script. A separate Playwright program with no model in it replays the script on camera and checks each step. Both use the same `runStep()` (`lib/pr-demo/browser.js`), so a step that passed while exploring replays the same way. That is why it has its own small tool server instead of reusing `pi-ext/qa-browser` (numbered elements cannot be replayed) or a generic Playwright MCP.
+- **Its own boot, with qa's config names.** `qa.sh` can only boot an app as part of a Mimo run, checks out the branch tip, and passes on its full environment. Here the commit is pinned to the one the gate read, and the app gets an allow-listed environment and its own `HOME`.
+- **The template is dumb on purpose.** `props.js` turns the replay log into absolute frames for every cut, zoom, cursor point and caption; `video/src/Demo.jsx` only draws them. Model tuning is limited to caption, zoom and hold, and is clamped.
+- **Claim first.** Attempts and the daily count are saved before money or time is spent, as in pr-qa. A failed step is final for that commit; an outage gets one more try.
+- **Decisions are files.** The dashboard and the CLI write the same one. An approval older than the current video is refused, posting is idempotent through a hidden marker in the comment, and a failed approval is retried on the next tick.
+- **The GIF in a private repo.** The comment uses `github.com/<repo>/raw/sentinel-media/…`. GitHub proxies outside images through a cache with no access to private repos, but leaves its own URLs alone, so the viewer's own login loads the image. Linear cannot do that, so the GIF is uploaded to Linear for the ticket comment.
+
 ## 6. Models
 
 | Role | Model |
@@ -166,6 +177,8 @@ sensitive internal services.
 | Vision (UI/UX review) | **`mimo-v2-omni`** (Xiaomi API direct) |
 | docs-sync edits | **claude** (reliable surgical Markdown edits in a worktree) |
 | brain-sync distillation | **claude** (surgical single-file edits in a brain worktree, Bash disallowed) |
+| pr-demo gate, exploring, tuning | **claude** (`claude-opus-5-6`, on the logged-in seat) |
+| pr-demo video review | **codex**, on the logged-in seat |
 | review (optional, deeper) | **codex `gpt-5.5`** read-only sandbox |
 
 ## 7. Safety

@@ -4,7 +4,7 @@
 
 **Launch post:** [Sentinel: an open-source QA agent that reads your code before it clicks anything](https://blog.simbastack.com/announcing-sentinel/)
 
-Sentinel runs four kinds of agents on a schedule:
+Sentinel runs these agents on a schedule:
 
 | Agent | What it does | Writes? |
 |---|---|---|
@@ -12,6 +12,7 @@ Sentinel runs four kinds of agents on a schedule:
 | **docs-sync** | Updates Markdown docs to match the code, in a throwaway worktree, hard-guarded to **docs-only**; emits a patch or PR. | docs only, **never auto-merges** |
 | **qa** | Boots the app and tests it — from a quick UI sweep up to an **autonomous, codebase-aware, deep frontend+backend test suite** that derives the real business flows from your code and exercises them end-to-end. | no (read-only vs the app) |
 | **brain-sync** | Distills each repo's important changes (skills/conventions, architecture, API, deps/infra) into a shared team **knowledge repo** as a PR — one per-repo file, append-only dated bullets, single-file + secret-content guarded. | one per-repo file in the brain, **never auto-merges** |
+| **pr-demo** | Films important PR features: works out the flow on the PR's code, records it, and makes a short captioned video. Posts it on the PR **only after a person approves**. | one PR comment, after approval |
 | **pr-qa** | **On-demand QA from a PR comment**: a team member comments `/qa <what to test>` on a pull request → Sentinel resolves the PR's preview deployment, drives it with the comment as the goal, and posts one result comment back on the PR. Always an unfunded burner, never files issues. | one PR comment per request |
 
 A launchd heartbeat (`sentinel tick`, every 15 min) checks each target's cadence and runs only what's due. It's self-contained — it only shells out to the CLIs it drives (`pi`/Mimo, `claude`, `codex`, `gh`, Playwright).
@@ -111,6 +112,8 @@ Don't hand-write config from scratch — copy a ready-made one from [`examples/`
 | Deep FE+BE flow test behind a login | [`examples/targets/qa-fullstack-flow.json`](examples/targets/qa-fullstack-flow.json) |
 | Keep docs in sync as PRs | [`examples/targets/docs-sync.json`](examples/targets/docs-sync.json) |
 | Feed important changes into a shared brain | [`examples/targets/brain-sync.json`](examples/targets/brain-sync.json) + [`examples/brain-scaffold/SETUP.md`](examples/brain-scaffold/SETUP.md) |
+| Demo videos of PR features, booting the branch | [`examples/targets/pr-demo-local-boot.json`](examples/targets/pr-demo-local-boot.json) |
+| Demo videos of PR features, on previews | [`examples/targets/pr-demo-preview.json`](examples/targets/pr-demo-preview.json) |
 | Run all four agents on one repo | [`examples/targets/full-fleet.json`](examples/targets/full-fleet.json) |
 
 ## Usage
@@ -118,6 +121,8 @@ Don't hand-write config from scratch — copy a ready-made one from [`examples/`
 ```bash
 sentinel tick                 # evaluate cadences, run what's due (launchd runs this)
 sentinel run <target> <agent> # run one now: review | docs-sync | qa | brain-sync
+sentinel demo list            # demo videos waiting for approval
+sentinel demo approve|redo|skip <id> [note]
 sentinel status               # recent runs (verdict, findings, cost)
 sentinel report <target> qa   # print the latest report
 sentinel logs <run-id> [n]    # tail a run log
@@ -155,6 +160,12 @@ See [`config/targets.json.example`](config/targets.json.example). Key `qa.app` f
 | `qa.issues` (sibling of `app`) | `{repo, min_severity, max_per_run}` — file each **new** functional bug as a GitHub issue via `gh`, deduped persistently per target; issue links land in the report + the webhook brief |
 
 Run briefs also post to `NOTIFY_WEBHOOK_URL` (Discord/Slack incoming webhook) when set in `config/sentinel.env`, alongside ntfy.
+
+### Demo videos of PR features (pr-demo)
+
+Add an `agents.pr-demo` block to a target and Sentinel films the PRs worth showing. Each video waits until someone runs `sentinel demo approve <id>` (or clicks Approve on a dashboard that reads the same files); then it is posted on the PR. `/demo` in a PR comment forces one, `/no-demo` or a `no-demo` label skips it.
+
+**Adding a repo is config only:** say how to boot it (or where its previews are), name the test login's env vars, and optionally give it a brand. Copy one of the two examples above. Install steps, every field, the dashboard's file contract and the safety rules are in [`docs/PR-DEMO.md`](docs/PR-DEMO.md).
 
 ### QA a live/deployed app (no local boot)
 
@@ -230,9 +241,11 @@ The brain location is **global** (one brain for all targets): `BRAIN_PATH` (loca
 
 ```
 bin/        sentinel (CLI) · recon.js · pi-ask.js · qa-drive.js · mimo-vision.js · uiux-review.js · merge-flows.js · render-report.js
-agents/     review.sh · docs-sync.sh · qa.sh · brain-sync.sh
+agents/     review.sh · docs-sync.sh · qa.sh · brain-sync.sh · pr-qa.sh · pr-demo.sh
 examples/   ready-to-copy targets.json registries + brain-repo scaffold (see examples/README.md)
-lib/        common.sh  (shared: env, cadence, locking, accessors)
+lib/        common.sh  (shared: env, cadence, locking, accessors) · preview.sh (preview lookup + SSRF guard) · pr-demo/
+video/      the Remotion template pr-demo renders (own package.json)
+test/       npm test
 pi-ext/     qa-browser/  (pi extension: Playwright-backed browser + api_request tools)
 config/     *.example  (copy to the real, gitignored files)
 launchd/    com.sentinel.scheduler.plist   (macOS scheduler)

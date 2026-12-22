@@ -1,0 +1,38 @@
+{
+  "_comment": "pr-demo by booting the PR's branch locally: a web + API stack behind a login, with its own brand on the video. Every name here is made up. Copy the pr-demo block into your target in config/targets.json and see docs/PR-DEMO.md. The two login values are env-var NAMES; put the values in config/sentinel.env.",
+  "targets": {
+    "acme-shop": {
+      "path": "/home/you/repos/acme-shop",
+      "github": "acme/shop",
+      "base": "main",
+      "ai_allowed": true,
+      "agents": {
+        "pr-demo": {
+          "enabled": true,
+          "cadence": "every:10m",
+          "app": {
+            "install_cmd": "pnpm install --frozen-lockfile",
+            "start_cmd": "pnpm dev",
+            "set_port": false,
+            "port": 3000,
+            "aux_ports": [4000],
+            "host": "localhost",
+            "health_path": "/login",
+            "start_path": "/dashboard",
+            "boot_timeout": 180,
+            "qa_env": "config/acme-shop.qa.env",
+            "reset_cmd": "pnpm db:seed:test"
+          },
+          "login": { "path": "/login", "email_env": "ACME_SHOP_DEMO_EMAIL", "password_env": "ACME_SHOP_DEMO_PASSWORD" },
+          "ticket_prefixes": ["SHOP"],
+          "ignore_checks": ["*deploy-preview*"],
+          "brand": {
+            "name": "Acme Shop",
+            "logo": "config/brands/acme-shop.svg",
+            "colors": { "background": "#1F2430", "accent": "#FFC857", "text": "#FFFFFF" }
+          }
+        }
+      }
+    }
+  }
+}

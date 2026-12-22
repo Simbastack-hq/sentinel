@@ -15,6 +15,8 @@ Each is a full `config/targets.json`. Copy the whole file, or lift one target/ag
 | [`targets/qa-fullstack-flow.json`](targets/qa-fullstack-flow.json) | **qa** `flow` engine: autonomous deep **FE+BE** test of a web+API stack behind a login. |
 | [`targets/docs-sync.json`](targets/docs-sync.json) | **docs-sync**: keep a repo's Markdown in step with its code, as a docs-only PR. |
 | [`targets/brain-sync.json`](targets/brain-sync.json) | **brain-sync**: distill each repo's important changes into the shared **simbastack-brain** knowledge repo, as a PR. |
+| [`targets/pr-demo-local-boot.json`](targets/pr-demo-local-boot.json) | **pr-demo**: film PR features by booting the branch (web + API, test login, own brand). |
+| [`targets/pr-demo-preview.json`](targets/pr-demo-preview.json) | **pr-demo**: film PR features on their preview deployments. |
 | [`targets/full-fleet.json`](targets/full-fleet.json) | One target running **all four** agents together — the realistic "watch everything" setup. |
 
 ## Brain scaffold (`examples/brain-scaffold/`)

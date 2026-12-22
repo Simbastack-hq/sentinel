@@ -30,6 +30,7 @@ See [`docs/DESIGN.md`](docs/DESIGN.md) for the full architecture and the reasoni
 - **Never commit secrets or runtime data.** `config/sentinel.env`, `config/targets.json`, and `var/` are gitignored — keep it that way. Credentials are referenced by env-var *name* in the registry and filled by Playwright, never placed in prompts/logs.
 - **Safety first.** The LLM only ever gets browser/API tools — no shell/filesystem. Respect `ai_allowed`. Keep `docs-sync`'s docs-only guard and qa's "never touch a process we didn't start" intact.
 - **Match the surrounding style.** Bash is `set -uo pipefail`; prefer the existing helpers in `common.sh`. JS is plain Node (no transpile).
+- **`npm test`** covers `pr-demo` end to end on a small app in `test/fixtures/` (real browser and render, fake GitHub, Linear and models). `npm run demo:synthetic` does the same with the real models.
 - **Test your change** by running the relevant agent on a sample target (`bin/sentinel run <target> <agent>`) and checking the report + a clean teardown (no orphan processes / freed ports).
 
 ## Pull requests
