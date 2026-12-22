@@ -9,7 +9,7 @@ SENTINEL_OS="${SENTINEL_OS:-$(uname -s)}"   # Darwin (launchd) | Linux (systemd 
 . "$SENTINEL_HOME/lib/common.sh"
 
 AGENTS_DIR="$SENTINEL_HOME/agents"
-VALID_AGENTS="review docs-sync qa brain-sync pr-qa"
+VALID_AGENTS="review docs-sync qa brain-sync pr-qa pr-demo"
 
 # Run one agent against one target. Always runs (cadence is checked by `tick`, not here).
 dispatch_run(){
@@ -26,10 +26,12 @@ dispatch_run(){
     '{id:$id,target:$t,agent:$a,dry:$dry,state:"running",created:(now|todate)}' > "$rd/meta.json"
   : > "$rd/run.log"
 
+  # A demo explores, records and renders, so it gets its own wall clock.
+  local wall="$RUN_WALL_TIMEOUT"; [ "$a" = pr-demo ] && wall="$PR_DEMO_WALL_TIMEOUT"
   log "▶ $t/$a  (run $id)"
   RUN_ID="$id" RUN_DIR="$rd" TARGET="$t" TARGET_PATH="$path" TARGET_GITHUB="$github" \
   TARGET_BASE="$base" AI_ALLOWED="$ai" SENTINEL_HOME="$SENTINEL_HOME" \
-    run_to "$RUN_WALL_TIMEOUT" bash "$AGENTS_DIR/$a.sh" >>"$rd/run.log" 2>&1
+    run_to "$wall" bash "$AGENTS_DIR/$a.sh" >>"$rd/run.log" 2>&1
   local rc=$?
 
   # Read the agent's structured result (only if it parses cleanly).
@@ -49,7 +51,7 @@ dispatch_run(){
     verdict="error"; summary="agent produced no result.json (rc=$rc) — see run.log"; findings=0; cost=""; skipped=false; sha=""
     if [ "$a" = brain-sync ]; then advance=0; else advance=1; fi
   fi
-  [ "$rc" = 124 ] && { verdict="timeout"; summary="hit RUN_WALL_TIMEOUT (${RUN_WALL_TIMEOUT}s)"; [ "$a" = brain-sync ] && advance=0; }
+  [ "$rc" = 124 ] && { verdict="timeout"; summary="hit the wall timeout (${wall}s)"; [ "$a" = brain-sync ] && advance=0; }
 
   meta_set "$rd" state done verdict "$verdict" summary "$summary" findings "$findings" cost "$cost" ended "$(date +%s)"
   [ -f "$rd/report.md" ] && cp "$rd/report.md" "$REPORTS/${t}__${a}.md"
@@ -98,6 +100,8 @@ cmd_tick(){
       t_agent_enabled "$t" "$a" || continue
       cad="$(t_agent "$t" "$a" cadence)"; [ -n "$cad" ] || cad="on-commit"
       read -r due reason <<<"$(cadence_due "$t" "$a" "$cad" "$path")"
+      # A person clicked Approve, Redo or Skip: act on this tick, not at the next cadence.
+      if [ "$a" = pr-demo ] && [ "$due" != yes ] && node "$SENTINEL_HOME/bin/pr-demo.js" waiting "$t" 2>/dev/null; then due=yes; reason=decision-waiting; fi
       if [ "$due" = yes ]; then
         log "  due: $t/$a ($cad → $reason)"
         [ "$DRY_RUN" = 1 ] || dispatch_run "$t" "$a"
@@ -114,6 +118,25 @@ cmd_run(){
   local t="${1:-}" a="${2:-}"
   { [ -n "$t" ] && [ -n "$a" ]; } || die "usage: sentinel run <target> <agent>   (agent: $VALID_AGENTS)"
   dispatch_run "$t" "$a"
+}
+
+cmd_demo(){ # demo list | demo approve|redo|skip <id> [note] [--by name] [--now]
+  local js="$SENTINEL_HOME/bin/pr-demo.js" action="${1:-}" id="${2:-}" by="" now=0; local -a note=()
+  case "$action" in
+    list) node "$js" list; return;;
+    approve|redo|skip) :;;
+    *) die "usage: sentinel demo list | sentinel demo approve|redo|skip <id> [note] [--by <name>] [--now]";;
+  esac
+  [ -n "$id" ] || die "which video? (try: sentinel demo list)"
+  shift 2
+  while [ $# -gt 0 ]; do
+    case "$1" in --now) now=1;; --by) by="${2:-}"; [ $# -gt 1 ] && shift;; *) note+=("$1");; esac
+    shift
+  done
+  [ -n "$by" ] || by="$(git config --global user.name 2>/dev/null || true)"; [ -n "$by" ] || by="${USER:-}"
+  node "$js" decide "$action" "$id" "${note[@]}" --by "$by" || exit 1
+  if [ "$now" = 1 ]; then PR_DEMO_ONLY_DECISIONS=1 dispatch_run "$(node "$js" target "$id")" pr-demo
+  else echo "applied on the next tick (or add --now)"; fi
 }
 
 cmd_status(){
@@ -275,6 +298,7 @@ cmd_doctor(){
   done
   local pw; pw="$(NODE_PATH="$SENTINEL_HOME/node_modules" node -e "require.resolve('playwright');console.log(require('playwright/package.json').version)" 2>/dev/null)"
   echo "  playwright: ${pw:-NOT resolvable (cd ~/sentinel && npm install)}"
+  echo "  remotion:   $([ -d "$SENTINEL_HOME/video/node_modules/remotion" ] && echo ok || echo "not installed (only pr-demo needs it: cd video && npm install)")"
   echo "targets.json: $(jq -e . "$TARGETS_JSON" >/dev/null 2>&1 && echo valid || echo INVALID)"
   echo "ntfy topic:   $([ -n "$NTFY_TOPIC" ] && echo "set (${#NTFY_TOPIC} chars)" || echo "UNSET")"
   local thint; case "$SENTINEL_OS" in Darwin) thint="brew install coreutils";; *) thint="apt install coreutils";; esac
@@ -297,6 +321,8 @@ usage(){ cat <<EOF
 sentinel — 24/7 specialized agents
   sentinel tick                 evaluate cadences and run any due agents (launchd heartbeat)
   sentinel run <target> <agent> run one agent now  (agent: $VALID_AGENTS)
+  sentinel demo list            demo videos waiting for approval
+  sentinel demo approve|redo|skip <id> [note] [--by name] [--now]
   sentinel status               recent runs
   sentinel logs <run-id> [n]    tail a run log
   sentinel report [t] [agent]   show latest report(s)
@@ -310,6 +336,7 @@ EOF
 case "${1:-}" in
   tick)       shift; cmd_tick "$@";;
   run)        shift; cmd_run "$@";;
+  demo)       shift; cmd_demo "$@";;
   status)     cmd_status;;
   logs)       shift; cmd_logs "$@";;
   report)     shift; cmd_report "$@";;
