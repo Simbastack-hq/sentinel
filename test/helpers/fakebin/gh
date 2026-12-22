@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// A pretend GitHub for the pr-demo tests. State is one JSON file (FAKE_GH); every write is logged in it.
+const fs = require('fs');
+const crypto = require('crypto');
+const file = process.env.FAKE_GH; const db = JSON.parse(fs.readFileSync(file, 'utf8'));
+const args = process.argv.slice(2);
+if (args[0] === 'auth') process.exit(0);
+const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
+const method = opt('-X') || 'GET'; const slurp = args.includes('--slurp');
+const url = args[1].split('?')[0];
+const body = args.includes('--input') ? JSON.parse(fs.readFileSync(0, 'utf8')) : null;
+const out = (v) => { if (body) fs.writeFileSync(file, JSON.stringify(db)); process.stdout.write(JSON.stringify(slurp ? [v] : v)); process.exit(0); };
+const missing = () => { process.stderr.write('gh: Not Found (HTTP 404)\n'); process.exit(1); };
+const sha = (v) => crypto.createHash('sha1').update(JSON.stringify(v) + Math.random()).digest('hex');
+if (body) db.writes.push({ method, url, body: url.endsWith('/blobs') ? { bytes: Buffer.from(body.content, 'base64').length } : body });
+if (db.fail && url.includes(db.fail) && method !== 'GET') { process.stderr.write('gh: Server Error (HTTP 502)\n'); process.exit(1); }
+let m;
+if (/^repos\/[^/]+\/[^/]+$/.test(url)) out({ private: !db.public });
+if (/\/pulls$/.test(url)) out(db.pulls);
+if ((m = url.match(/\/pulls\/(\d+)\/files$/))) out(db.files[m[1]]);
+if ((m = url.match(/\/issues\/(\d+)\/comments$/))) {
+  const list = (db.comments[m[1]] = db.comments[m[1]] || []);
+  if (method === 'GET') out(list);
+  const c = { id: 9000 + list.length, body: body.body, author_association: 'MEMBER', user: { login: 'sentinel' }, html_url: `https://github.com/acme/lunch-board/pull/${m[1]}#issuecomment-${9000 + list.length}` };
+  list.push(c); out(c);
+}
+if (/\/check-runs$/.test(url)) out({ check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] });
+if (/\/commits\/[0-9a-f]+\/status$/.test(url)) out({ statuses: [] });
+if (/\/git\/blobs$/.test(url)) out({ sha: sha(body) });
+if (/\/git\/trees$/.test(url)) out({ sha: sha(body) });
+if (/\/git\/commits$/.test(url)) { const s = sha(body); db.commits[s] = body; out({ sha: s }); }
+if ((m = url.match(/\/git\/commits\/(\w+)$/))) out({ tree: { sha: db.commits[m[1]].tree } });
+if (/\/git\/ref\/heads\/sentinel-media$/.test(url)) { if (db.media) out({ object: { sha: db.media } }); missing(); }
+if (/\/git\/refs(\/heads\/sentinel-media)?$/.test(url)) { db.media = body.sha; out({}); }
+missing();
