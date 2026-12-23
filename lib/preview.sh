@@ -48,8 +48,8 @@ preview_url_ok(){ # url -> 0 ok / 1 reject (reason on stderr)
 
 # Resolve the PR's preview URL: prefer the newest successful deployment status for the head SHA
 # (Vercel/Netlify/Cloudflare all publish environment_url there), else the operator's template.
-resolve_preview(){ # sha branch -> url or empty  (returns only URLs that PASS preview_url_ok)
-  local sha="$1" branch="$2" url=""
+resolve_preview(){ # sha branch [pr] -> url or empty  (returns only URLs that PASS preview_url_ok)
+  local sha="$1" branch="$2" pr="${3:-}" url=""
   local dep_ids; dep_ids="$(gh api "repos/$repo/deployments?sha=$sha&per_page=5" --jq '.[].id' 2>/dev/null)"
   local id
   for id in $dep_ids; do
@@ -61,6 +61,8 @@ resolve_preview(){ # sha branch -> url or empty  (returns only URLs that PASS pr
   done
   if [ -n "$url_template" ]; then
     url="${url_template//\{branch\}/$(slugify "$branch")}"
+    # {pr} is the PR number, as in Netlify's deploy-preview-{pr}--site.netlify.app. Without one, no template URL.
+    case "$url" in *'{pr}'*) [[ "$pr" =~ ^[0-9]+$ ]] || return 1; url="${url//\{pr\}/$pr}";; esac
     preview_url_ok "$url" 2>/dev/null && { printf '%s' "$url"; return 0; }
   fi
   return 1

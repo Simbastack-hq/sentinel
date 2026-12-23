@@ -12,10 +12,10 @@ const body = args.includes('--input') ? JSON.parse(fs.readFileSync(0, 'utf8')) :
 const out = (v) => { if (body) fs.writeFileSync(file, JSON.stringify(db)); process.stdout.write(JSON.stringify(slurp ? [v] : v)); process.exit(0); };
 const missing = () => { process.stderr.write('gh: Not Found (HTTP 404)\n'); process.exit(1); };
 const sha = (v) => crypto.createHash('sha1').update(JSON.stringify(v) + Math.random()).digest('hex');
-if (body) db.writes.push({ method, url, body: url.endsWith('/blobs') ? { bytes: Buffer.from(body.content, 'base64').length } : body });
+if (body) db.writes.push({ method, url, token: process.env.GH_TOKEN || null, body: url.endsWith('/blobs') ? { bytes: Buffer.from(body.content, 'base64').length } : body });
 if (db.fail && url.includes(db.fail) && method !== 'GET') { process.stderr.write('gh: Server Error (HTTP 502)\n'); process.exit(1); }
 let m;
-if (/^repos\/[^/]+\/[^/]+$/.test(url)) out({ private: !db.public });
+if (/^repos\/[^/]+\/[^/]+$/.test(url)) { const r = url.slice(6); if (db.repos && db.repos[r]) out({ default_branch: 'main', ...db.repos[r] }); out({ private: !db.public, default_branch: 'main' }); }
 if (/\/pulls$/.test(url)) out(db.pulls);
 if ((m = url.match(/\/pulls\/(\d+)\/files$/))) out(db.files[m[1]]);
 if ((m = url.match(/\/issues\/(\d+)\/comments$/))) {
@@ -30,6 +30,13 @@ if (/\/git\/blobs$/.test(url)) out({ sha: sha(body) });
 if (/\/git\/trees$/.test(url)) out({ sha: sha(body) });
 if (/\/git\/commits$/.test(url)) { const s = sha(body); db.commits[s] = body; out({ sha: s }); }
 if ((m = url.match(/\/git\/commits\/(\w+)$/))) out({ tree: { sha: db.commits[m[1]].tree } });
-if (/\/git\/ref\/heads\/sentinel-media$/.test(url)) { if (db.media) out({ object: { sha: db.media } }); missing(); }
-if (/\/git\/refs(\/heads\/sentinel-media)?$/.test(url)) { db.media = body.sha; out({}); }
+// Branch refs per repo. The source repo's sentinel-media branch keeps its old `media` field.
+const refKey = (repo, b) => (b === 'sentinel-media' && !(db.refs || {})[`${repo}:${b}`] ? null : `${repo}:${b}`);
+if ((m = url.match(/^repos\/([^/]+\/[^/]+)\/git\/ref\/heads\/([\w.-]+)$/))) {
+  const k = refKey(m[1], m[2]); const v = k ? (db.refs || {})[k] : db.media; if (v) out({ object: { sha: v } }); missing();
+}
+if ((m = url.match(/^repos\/([^/]+\/[^/]+)\/git\/refs(?:\/heads\/([\w.-]+))?$/))) {
+  const b = m[2] || body.ref.replace('refs/heads/', ''); const k = refKey(m[1], b);
+  if (k) { db.refs = db.refs || {}; db.refs[k] = body.sha; } else db.media = body.sha; out({});
+}
 missing();
