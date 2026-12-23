@@ -1,0 +1,14 @@
+{
+  "name": "sentinel-demo-video",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Remotion template for the pr-demo agent. Driven only by a props JSON; no model ever edits it.",
+  "dependencies": {
+    "@fontsource/inter": "5.3.2",
+    "@remotion/bundler": "4.0.551",
+    "@remotion/renderer": "4.0.551",
+    "react": "19.2.0",
+    "react-dom": "19.2.0",
+    "remotion": "4.0.551"
+  }
+}

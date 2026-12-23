@@ -37,6 +37,7 @@ mkdir -p "$RUNS" "$STATE" "$LOCKS" "$REPORTS"
 : "${BRAIN_PATH:=}"; : "${BRAIN_GITHUB:=Simbastack-hq/simbastack-brain}"; : "${BRAIN_BASE:=main}"; : "${ENABLE_BRAIN_PR:=0}"
 : "${MAX_BRAIN_DIFF_CHARS:=80000}"; : "${BRAIN_MIN_DIFF_LINES:=8}"
 : "${QA_PROVIDER:=xiaomi}"; : "${QA_MODEL:=mimo-v2.5-pro}"; : "${QA_THINKING:=medium}"; : "${QA_HEADLESS:=1}"; : "${QA_ENGINE:=node-loop}"
+: "${PR_DEMO_WALL_TIMEOUT:=5400}"
 : "${DRY_RUN:=0}"
 
 # NTFY_TOPIC comes from config/sentinel.env — Sentinel is fully self-contained.
@@ -139,14 +140,14 @@ state_set(){ # target agent k v [k v ...]
   while [ $# -ge 2 ]; do
     args+=(--arg "k$_i" "$1" --arg "v$_i" "$2"); filter="$filter | .[\$k$_i]=\$v$_i"; _i=$((_i+1)); shift 2
   done
-  local tmp; tmp="$(mktemp)"; jq "${args[@]}" "$filter" "$f" > "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; return 1; }
+  local tmp; tmp="$(mktemp)"; jq ${args[@]+"${args[@]}"} "$filter" "$f" > "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; return 1; }
 }
 
 # ---- run meta ----
 meta_set(){ # run_dir k v [k v ...]
   local d="$1"; shift; local filter='.'; local -a args=()
   while [ $# -ge 2 ]; do filter="$filter | .[\"$1\"]=\$$1"; args+=(--arg "$1" "$2"); shift 2; done
-  local tmp; tmp="$(mktemp)"; jq "${args[@]}" "$filter" "$d/meta.json" > "$tmp" && mv "$tmp" "$d/meta.json"
+  local tmp; tmp="$(mktemp)"; jq ${args[@]+"${args[@]}"} "$filter" "$d/meta.json" > "$tmp" && mv "$tmp" "$d/meta.json"
 }
 
 # ---- duration + cadence ----
@@ -181,7 +182,7 @@ lock_acquire(){ # name -> 0 if acquired
   local d="$LOCKS/$1.lock"
   if mkdir "$d" 2>/dev/null; then echo $$ > "$d/pid"; date +%s > "$d/epoch"; return 0; fi
   local lpid lepoch age maxage; lpid="$(cat "$d/pid" 2>/dev/null || true)"; lepoch="$(cat "$d/epoch" 2>/dev/null || echo 0)"
-  age=$(( $(date +%s) - lepoch )); maxage=$(( RUN_WALL_TIMEOUT * 2 + 120 ))
+  age=$(( $(date +%s) - lepoch )); maxage=$(( (RUN_WALL_TIMEOUT > PR_DEMO_WALL_TIMEOUT ? RUN_WALL_TIMEOUT : PR_DEMO_WALL_TIMEOUT) * 2 + 120 ))
   # Hold the lock only if the owner is alive AND the lock isn't absurdly old (guards against PID reuse).
   if [ -n "$lpid" ] && kill -0 "$lpid" 2>/dev/null && [ "$age" -lt "$maxage" ]; then return 1; fi
   rm -rf "$d"; mkdir "$d" 2>/dev/null && { echo $$ > "$d/pid"; date +%s > "$d/epoch"; return 0; }; return 1

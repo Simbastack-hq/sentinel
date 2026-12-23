@@ -8,3 +8,4 @@ node_modules/
 *.log
 reports/*.md
 !reports/.gitkeep
+video/fonts/

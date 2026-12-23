@@ -1,0 +1,10 @@
+#!/usr/bin/env node
+// A pretend Codex reviewer. Verdicts come from fake-models.json "reviews", in order; default is a pass.
+const fs = require('fs');
+const args = process.argv.slice(2); const opt = (n) => args[args.indexOf(n) + 1];
+const dir = process.env.HOME; const cfg = JSON.parse(fs.readFileSync(`${dir}/fake-models.json`, 'utf8'));
+const prompt = fs.readFileSync(0, 'utf8');
+fs.appendFileSync(`${dir}/model-calls.jsonl`, JSON.stringify({ kind: 'review', prompt, env: Object.keys(process.env), sheet: fs.statSync(opt('-i')).size }) + '\n');
+const verdict = (cfg.reviews || []).shift() || { pass: true, notes: 'Clear.' };
+fs.writeFileSync(`${dir}/fake-models.json`, JSON.stringify(cfg));
+fs.writeFileSync(opt('-o'), JSON.stringify(verdict));

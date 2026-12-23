@@ -1,0 +1,37 @@
+#!/usr/bin/env node
+// A pretend Claude Code. It answers the gate and tuning calls from FAKE_MODELS, and when given an MCP
+// config it really drives our browser server: every step goes through try_step, then submit_script.
+const fs = require('fs');
+const { spawn } = require('child_process');
+const readline = require('readline');
+const args = process.argv.slice(2); const opt = (n) => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
+const dir = process.env.HOME; const cfg = JSON.parse(fs.readFileSync(`${dir}/fake-models.json`, 'utf8'));
+const prompt = fs.readFileSync(0, 'utf8');
+const note = (kind, extra) => fs.appendFileSync(`${dir}/model-calls.jsonl`, JSON.stringify({ kind, prompt, env: Object.keys(process.env), args, ...extra }) + '\n');
+const done = (o) => { process.stdout.write(JSON.stringify({ is_error: false, result: 'ok', ...o })); process.exit(0); };
+const mcp = opt('--mcp-config');
+if (!mcp) {
+  const schema = opt('--json-schema') || '';
+  if (schema.includes('worth_it')) {
+    note('gate');
+    const visible = prompt.includes('index.html');
+    done({ structured_output: visible ? { worth_it: true, reason: 'New order form and filter on the board', feature_summary: 'People can place a lunch order from the board and filter it by status.' } : { worth_it: false, reason: 'Refactor of the order helpers, nothing changes on screen', feature_summary: 'none' } });
+  }
+  note('tune'); done({ structured_output: cfg.tuning || { steps: [] } });
+}
+note('explore');
+const s = JSON.parse(fs.readFileSync(mcp, 'utf8')).mcpServers.demo;
+const child = spawn(s.command, s.args, { env: s.env, stdio: ['pipe', 'pipe', 'inherit'] });
+const waiting = new Map(); let id = 0;
+readline.createInterface({ input: child.stdout }).on('line', (l) => { const m = JSON.parse(l); waiting.get(m.id)(m.result); });
+const call = (method, params) => new Promise((r) => { waiting.set(++id, r); child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n'); });
+const tool = async (name, a = {}) => (await call('tools/call', { name, arguments: a })).content[0].text;
+(async () => {
+  await call('initialize', { protocolVersion: '2025-06-18' });
+  const { tools } = await call('tools/list'); const seen = [await tool('look')];
+  const steps = cfg.script.steps;
+  if (!cfg.blind) for (const step of steps) seen.push((await tool('try_step', { step })).split('\n')[0]);
+  seen.push(await tool('submit_script', { steps }));
+  note('explored', { seen, tools: tools.map((t) => t.name) });
+  child.stdin.end(); done({});
+})();

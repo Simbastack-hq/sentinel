@@ -1,0 +1,24 @@
+{
+  "_comment": "pr-demo on preview deployments: a public marketing site with no login and the default SimbaStack brand. Every name here is made up. allow_live_data says you have checked that previews only touch test data. If no green preview is found, the app block is used instead; leave it out to use previews only.",
+  "targets": {
+    "example-site": {
+      "path": "/home/you/repos/example-site",
+      "github": "example-org/example-site",
+      "base": "main",
+      "ai_allowed": true,
+      "agents": {
+        "pr-demo": {
+          "enabled": true,
+          "cadence": "every:10m",
+          "preview": {
+            "url_template": "https://example-site-git-{branch}.preview.example",
+            "allow": [".preview.example"],
+            "allow_live_data": true
+          },
+          "app": { "install_cmd": "npm ci", "start_cmd": "npm run dev", "port": 4321, "boot_timeout": 90 },
+          "max_videos_per_pr_per_day": 1
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,9 @@
+{
+  "steps": [
+    { "action": "click", "locator": { "by": "role", "value": "button", "name": "New order" }, "caption": "Start a new lunch order from the board", "expect": { "type": "element", "locator": { "by": "role", "value": "dialog", "name": "New order" } } },
+    { "action": "fill", "locator": { "by": "label", "value": "Team" }, "value": "Garden crew {{unique}}", "caption": "Say which team it is for", "expect": { "type": "element", "locator": { "by": "label", "value": "Team" } } },
+    { "action": "select", "locator": { "by": "label", "value": "Dish" }, "value": "Mushroom risotto", "caption": "Pick a dish from today's menu", "expect": { "type": "element", "locator": { "by": "label", "value": "Dish" } } },
+    { "action": "click", "locator": { "by": "role", "value": "button", "name": "Place order" }, "caption": "Place it, and the order joins the board straight away", "expect": { "type": "text", "value": "Garden crew {{unique}}" } },
+    { "action": "select", "locator": { "by": "label", "value": "Show" }, "value": "Cooking", "caption": "Filter the board to see only what is still cooking", "expect": { "type": "element", "locator": { "by": "role", "value": "row", "name": "Garden crew" } } }
+  ]
+}
