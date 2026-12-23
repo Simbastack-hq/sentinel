@@ -184,3 +184,14 @@ test('shell scripts never expand a possibly empty array bare (bash 3.2 with set 
     }
   }
 });
+
+test('preview template: {pr} becomes the PR number, and is refused without one', () => {
+  const bin = fs.mkdtempSync(path.join(os.tmpdir(), 'nogh-'));
+  fs.writeFileSync(path.join(bin, 'gh'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });             // no deployments: use the template
+  const sh = (pr) => spawnSync('bash', ['-c', '. "$1/lib/preview.sh"; repo=acme/app; url_template="$2"; allow_suffixes=".netlify.app"; resolve_preview abc feature/x "$3"', '_', ROOT, 'https://deploy-preview-{pr}--kk-staging.netlify.app', pr],
+    { encoding: 'utf8', env: { ...process.env, PATH: `${bin}:${process.env.PATH}` } });
+  assert.equal(sh('1640').stdout, 'https://deploy-preview-1640--kk-staging.netlify.app');
+  assert.equal(sh('').stdout, '');
+  assert.equal(sh('1;rm').stdout, '');
+  fs.rmSync(bin, { recursive: true, force: true });
+});

@@ -7,7 +7,7 @@
     "sentinel": "bin/sentinel"
   },
   "scripts": {
-    "test": "node --test test/*.test.js",
+    "test": "node --test --test-concurrency=2 test/*.test.js",
     "demo:synthetic": "node test/synthetic.js"
   },
   "dependencies": {

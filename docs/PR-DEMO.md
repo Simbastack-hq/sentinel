@@ -10,12 +10,12 @@ It works for any web repo. Adding one is a config block; there is no per-repo co
    - A `/demo` comment from a member forces a video, even on a draft or without a ticket. Text after it is passed on: `/demo show the filter too`.
    - A `no-demo` label, or a `/no-demo` comment, skips the PR.
 2. **Gate.** Claude Code reads the PR, the diff and the ticket, and says whether users can see the change. PRs that touch only tests, docs, CI or config are skipped without asking. Every skip and its reason is in the run report; nothing is written on the PR.
-3. **Reach the code.** A green preview if you allow it, otherwise the exact commit is booted in a throwaway worktree.
+3. **Reach the code.** A green preview if you allow it, otherwise the exact commit is booted in a throwaway worktree. A target with a `preview` block and no `app` block never boots PR code: until the preview is up it waits, without using up an attempt.
 4. **Explore.** Claude Code gets four browser tools and nothing else. It does the feature, then hands in a replay script of 4 to 10 steps. Each step has a locator, a caption and something that must be true afterwards.
 5. **Record.** A plain Playwright program replays the script in a fresh browser and checks every step. If a step fails, explore runs once more with the error; if it fails again the run ends with `couldn't record: ... failed`.
 6. **Animate.** One fixed Remotion template: zooms, a drawn cursor with click ripples, captions, a title and an end card. Claude may adjust zoom, pacing and caption wording through a clamped JSON file. It never touches the template.
 7. **Review.** Codex looks at about 8 frames: is the feature clear, is any text cut off, is anything private visible. One re-render with its notes, then give up. No verdict counts as a fail.
-8. **Wait.** The video goes to the repo's `sentinel-media` branch, the ticket gets a comment, and a card file appears for the dashboard.
+8. **Wait.** The video goes to the private media repo (`media_repo`), or without one to the source repo's `sentinel-media` branch. The ticket gets a comment, and a card file appears for the dashboard.
 9. **Approve.** The PR gets one comment with the GIF, the MP4 link, the steps and who approved it. The ticket gets the MP4 link.
 
 ## Install
@@ -47,6 +47,8 @@ Then, in `config/sentinel.env`:
 | `PR_DEMO_WALL_TIMEOUT` | Seconds for one run, default 5400. |
 | `PR_DEMO_RENDER_CONCURRENCY` | Browser tabs per render, default 4. |
 | `PR_DEMO_MIN_DISK_GB`, `PR_DEMO_MIN_MEM_GB` | Wait for a later tick below these. Default 5 and 3. |
+| `PR_DEMO_MEDIA_REPO` | A private repo for every target's videos, e.g. `acme/demo-media`. A target's `media_repo` wins. |
+| `PR_DEMO_MEDIA_TOKEN` | Token used only for the media repo (contents write there). Then the source repos' token needs only contents read and pull request write. |
 
 **Cost.** Claude Code and Codex run on their logged-in seats. API keys are removed from their environment, so they cannot fall back to pay-per-call billing.
 
@@ -65,7 +67,8 @@ Then, in `config/sentinel.env`:
 | `app` | Boot locally: `start_cmd`, `port`, `aux_ports`, `set_port`, `host`, `health_path`, `start_path`, `boot_timeout`, `install_cmd`, `qa_env` (copied to `.env.local`, or `qa_env_dest`). Same meaning as in `qa.app`. |
 | `app.pass_env` | Names of variables the app may see. It gets nothing else from Sentinel. |
 | `app.reset_cmd` | Puts test data back between exploring and recording. The app is restarted either way, unless `restart_before_replay` is `false`. |
-| `preview` | `url_template`, `allow` (host suffixes, required) and `allow_live_data: true`. That last one says you know the preview talks only to test data. |
+| `preview` | `url_template`, `allow` (host suffixes, required) and `allow_live_data: true`. That last one says you know the preview talks only to test data. The template can use `{branch}` and `{pr}`, e.g. `https://deploy-preview-{pr}--site.netlify.app`. Leave out `app` to use previews only. |
+| `media_repo` | A **private** repo for this target's videos, pushed to its default branch under `<owner>/<repo>/pr-<n>/`. Give it a first commit (a README). A public one is refused and the video waits. |
 | `login` | `path`, `email_env`, `password_env`: variable **names**. Optional `email_selector`, `password_selector`, `submit_selector`. |
 | `brand` | `name`, `logo`, `colors` (`background`, `accent`, `text` as `#rrggbb`), `fonts` (`heading`, `body`, and `heading_file`, `body_file`). Paths are relative to Sentinel's folder. Default: SimbaStack navy, mint and cream. |
 | `ticket_prefixes` | Only accept these ticket keys, e.g. `["SHOP"]`. |
@@ -117,5 +120,6 @@ Under `$SENTINEL_HOME/var/state/pr-demo/`. Write files whole: to a temporary nam
 - The page can talk to its own app and to public hosts. Other local or private addresses are blocked, and the tab cannot leave the app.
 - The model that explores has browser tools only. PR, ticket and page text is fenced off as data. The test login is typed by Playwright and is not in any prompt, log or video.
 - The app, the browsers and everything they started carry a marker and are killed at the end of the run. If a run is itself killed, the next one cleans up first.
-- **Public repos** get no push to `sentinel-media` until approval, because pushing there is already publishing.
+- **On a shared machine, use previews only and a media repo.** Then no PR code runs there, and the source repo's token cannot push code.
+- **Public repos** without a media repo get no push to `sentinel-media` until approval, because pushing there is already publishing.
 - Skipping a video does not remove it from the `sentinel-media` history of a private repo. If a video showed something it should not have, delete that branch.
