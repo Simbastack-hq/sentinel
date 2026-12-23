@@ -85,7 +85,7 @@ dispatch_run(){
     fi
     notify_webhook_shots "$emoji **sentinel $a: $t → $verdict** — ${summary:0:280}${findings:+ • ${findings} findings}${cost:+ • \$$cost}${stages:+
 🩺 $stages}${issue_urls:+
-$issue_urls}" "${shots[@]}"
+$issue_urls}" ${shots[@]+"${shots[@]}"}
   fi
 }
 
@@ -134,7 +134,7 @@ cmd_demo(){ # demo list | demo approve|redo|skip <id> [note] [--by name] [--now]
     shift
   done
   [ -n "$by" ] || by="$(git config --global user.name 2>/dev/null || true)"; [ -n "$by" ] || by="${USER:-}"
-  node "$js" decide "$action" "$id" "${note[@]}" --by "$by" || exit 1
+  node "$js" decide "$action" "$id" ${note[@]+"${note[@]}"} --by "$by" || exit 1
   if [ "$now" = 1 ]; then PR_DEMO_ONLY_DECISIONS=1 dispatch_run "$(node "$js" target "$id")" pr-demo
   else echo "applied on the next tick (or add --now)"; fi
 }

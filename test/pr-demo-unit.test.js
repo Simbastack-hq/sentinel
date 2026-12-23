@@ -140,3 +140,47 @@ test('the app sees no secrets, and even a process that detaches is killed', asyn
   assert.deepEqual(U.marked(U.MARK), []); assert.equal(await boot.portTaken(port), false); assert.equal(fs.existsSync(h.dir), false);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('secrets are blurred on the page, other fields stay readable', async () => {
+  const { launch, maskScript, SECRET_WORDS } = require('../lib/pr-demo/browser');
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent(`
+      <div><div class="label">Embed token</div><input id="a" value="local-dev-4f9c2a"></div>
+      <label>Website <input id="b" value="https://example.com"></label>
+      <input id="c" type="password" value="x">
+      <input id="d" aria-label="API key" value="sk-123">
+      <div id="late"></div>`);
+    await page.evaluate(maskScript, SECRET_WORDS);
+    await page.evaluate(() => { document.getElementById('late').innerHTML = '<label for="e">Client secret</label><input id="e" value="s">'; });
+    await page.waitForTimeout(100);
+    const blur = (id) => page.$eval(`#${id}`, (el) => getComputedStyle(el).filter);
+    for (const id of ['a', 'c', 'd', 'e']) assert.match(await blur(id), /blur/, `#${id} should be blurred`);
+    assert.equal(await blur('b'), 'none');
+  } finally { await browser.close(); }
+});
+
+test('the recorder waits for loading skeletons to go before showing a step', async () => {
+  const { launch, quiet } = require('../lib/pr-demo/browser');
+  const browser = await launch();
+  try {
+    const page = await browser.newPage();
+    await page.setContent('<div class="h-4 animate-pulse" style="width:200px;height:20px;background:#ddd"></div>');
+    await page.evaluate(() => setTimeout(() => document.querySelector('.animate-pulse').remove(), 900));
+    const t = Date.now(); await quiet(page, 5000); const took = Date.now() - t;
+    assert.ok(took >= 800 && took < 4000, `waited ${took}ms`);
+    const t2 = Date.now(); await quiet(page, 5000); assert.ok(Date.now() - t2 < 1500, 'a settled page does not wait');
+  } finally { await browser.close(); }
+});
+
+test('shell scripts never expand a possibly empty array bare (bash 3.2 with set -u)', () => {
+  for (const f of ['bin/sentinel', 'lib/common.sh', 'agents/pr-demo.sh']) {
+    const src = fs.readFileSync(path.join(ROOT, f), 'utf8');
+    for (const name of ['shots', 'note', 'args']) {
+      const bare = src.split('\n').filter((l) => l.includes(`"\${${name}[@]}"`) && !l.includes(`\${${name}[@]+`));
+      if (f === 'lib/common.sh' && name === 'args') { assert.ok(bare.every((l) => /curl/.test(l)), `${f}: ${bare.join(' | ')}`); continue; }
+      assert.deepEqual(bare, [], `${f} expands ${name}[@] bare`);
+    }
+  }
+});

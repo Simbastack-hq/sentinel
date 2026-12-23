@@ -6,14 +6,14 @@
 const fs = require('fs');
 const path = require('path');
 const readline = require('readline');
-const { launch, openContext, runStep, login, VIEWPORT } = require('../lib/pr-demo/browser');
+const { launch, openContext, runStep, login, quiet, VIEWPORT } = require('../lib/pr-demo/browser');
 const { stepSchema, stepProblem, scriptProblems, withUnique } = require('../lib/pr-demo/script');
 const { writeJson, errText } = require('../lib/pr-demo/util');
 
 const [mode, jobFile] = process.argv.slice(2);
 const job = JSON.parse(fs.readFileSync(jobFile, 'utf8'));
 const startUrl = () => new URL(job.start_path || '/', job.base).toString();
-const settle = (page) => page.waitForLoadState('networkidle', { timeout: 6000 }).catch(() => {});
+const settle = (page) => quiet(page, 10000);
 
 async function doLogin() {
   const browser = await launch();

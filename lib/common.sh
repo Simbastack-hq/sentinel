@@ -140,14 +140,14 @@ state_set(){ # target agent k v [k v ...]
   while [ $# -ge 2 ]; do
     args+=(--arg "k$_i" "$1" --arg "v$_i" "$2"); filter="$filter | .[\$k$_i]=\$v$_i"; _i=$((_i+1)); shift 2
   done
-  local tmp; tmp="$(mktemp)"; jq "${args[@]}" "$filter" "$f" > "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; return 1; }
+  local tmp; tmp="$(mktemp)"; jq ${args[@]+"${args[@]}"} "$filter" "$f" > "$tmp" && mv "$tmp" "$f" || { rm -f "$tmp"; return 1; }
 }
 
 # ---- run meta ----
 meta_set(){ # run_dir k v [k v ...]
   local d="$1"; shift; local filter='.'; local -a args=()
   while [ $# -ge 2 ]; do filter="$filter | .[\"$1\"]=\$$1"; args+=(--arg "$1" "$2"); shift 2; done
-  local tmp; tmp="$(mktemp)"; jq "${args[@]}" "$filter" "$d/meta.json" > "$tmp" && mv "$tmp" "$d/meta.json"
+  local tmp; tmp="$(mktemp)"; jq ${args[@]+"${args[@]}"} "$filter" "$d/meta.json" > "$tmp" && mv "$tmp" "$d/meta.json"
 }
 
 # ---- duration + cadence ----
