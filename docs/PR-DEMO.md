@@ -10,13 +10,32 @@ It works for any web repo. Adding one is a config block; there is no per-repo co
    - A `/demo` comment from a member forces a video, even on a draft or without a ticket. Text after it is passed on: `/demo show the filter too`.
    - A `no-demo` label, or a `/no-demo` comment, skips the PR.
 2. **Gate.** Claude Code reads the PR, the diff and the ticket, and says whether users can see the change. PRs that touch only tests, docs, CI or config are skipped without asking. Every skip and its reason is in the run report; nothing is written on the PR.
-3. **Reach the code.** A green preview if you allow it, otherwise the exact commit is booted in a throwaway worktree. A target with a `preview` block and no `app` block never boots PR code: until the preview is up it waits, without using up an attempt.
+3. **Reach the code.** In staging mode, the staging site once the merge is deployed. Otherwise a green preview if you allow it, otherwise the exact commit is booted in a throwaway worktree. A target with a `preview` block and no `app` block never boots PR code: until the preview is up it waits, without using up an attempt.
 4. **Explore.** Claude Code gets four browser tools and nothing else. It does the feature, then hands in a replay script of 4 to 10 steps. Each step has a locator, a caption and something that must be true afterwards.
 5. **Record.** A plain Playwright program replays the script in a fresh browser and checks every step. If a step fails, explore runs once more with the error; if it fails again the run ends with `couldn't record: ... failed`.
 6. **Animate.** One fixed Remotion template: zooms, a drawn cursor with click ripples, captions, a title and an end card. Claude may adjust zoom, pacing and caption wording through a clamped JSON file. It never touches the template.
 7. **Review.** Codex looks at about 8 frames: is the feature clear, is any text cut off, is anything private visible. One re-render with its notes, then give up. No verdict counts as a fail.
 8. **Wait.** The video goes to the private media repo (`media_repo`), or without one to the source repo's `sentinel-media` branch. The ticket gets a comment, and a card file appears for the dashboard.
 9. **Approve.** The PR gets one comment with the GIF, the MP4 link, the steps and who approved it. The ticket gets the MP4 link.
+
+## Staging mode
+
+For a repo with no PR previews, where you'd rather not run PR code on the machine at all. Sentinel watches PRs **merged** into the staging branch. Once the deploy check for the merge commit passes, it films the feature on the shared staging site and posts the approved video on the merged PR.
+
+```json
+"staging": { "url": "https://staging.example.com", "deployed_check": "Deploy to Staging", "allow_live_data": true, "start_path": "/app", "branch": "dev" }
+```
+
+| Field | Meaning |
+|---|---|
+| `url` | The staging site. Must be https on a public host. |
+| `deployed_check` | The check run or commit status (glob) that means "this commit is live on staging". Until it passes, the PR waits; a failed deploy stops it. |
+| `allow_live_data` | Required: says staging holds only test data, and the test login belongs to a test property there. |
+| `branch` | The branch that deploys to staging. Default: the target's `base`. |
+| `settle_minutes` | Extra wait after the deploy check passes, for a frontend that builds separately. Default 0. |
+| `max_age_hours` | How far back to look for merges. Default 72. |
+
+Leave out `app` and `preview`. One video per merge commit; `/demo` on a merged PR forces one. Staging may already include later merges, so the video shows staging as it is when filmed.
 
 ## Install
 
