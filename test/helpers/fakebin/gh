@@ -17,6 +17,7 @@ if (db.fail && url.includes(db.fail) && method !== 'GET') { process.stderr.write
 let m;
 if (/^repos\/[^/]+\/[^/]+$/.test(url)) { const r = url.slice(6); if (db.repos && db.repos[r]) out({ default_branch: 'main', ...db.repos[r] }); out({ private: !db.public, default_branch: 'main' }); }
 if (/\/pulls$/.test(url)) out(db.pulls);
+if ((m = url.match(/\/pulls\/(\d+)$/))) { const p = db.pulls.find((x) => x.number === Number(m[1])); if (p) out(p); missing(); }
 if ((m = url.match(/\/pulls\/(\d+)\/files$/))) out(db.files[m[1]]);
 if ((m = url.match(/\/issues\/(\d+)\/comments$/))) {
   const list = (db.comments[m[1]] = db.comments[m[1]] || []);
@@ -24,7 +25,7 @@ if ((m = url.match(/\/issues\/(\d+)\/comments$/))) {
   const c = { id: 9000 + list.length, body: body.body, author_association: 'MEMBER', user: { login: 'sentinel' }, html_url: `https://github.com/acme/lunch-board/pull/${m[1]}#issuecomment-${9000 + list.length}` };
   list.push(c); out(c);
 }
-if (/\/check-runs$/.test(url)) out({ check_runs: [{ name: 'test', status: 'completed', conclusion: 'success' }] });
+if ((m = url.match(/\/commits\/(\w+)\/check-runs$/))) out({ check_runs: (db.checks && db.checks[m[1]]) || [{ name: 'test', status: 'completed', conclusion: 'success' }] });
 if (/\/commits\/[0-9a-f]+\/status$/.test(url)) out({ statuses: [] });
 if (/\/git\/blobs$/.test(url)) out({ sha: sha(body) });
 if (/\/git\/trees$/.test(url)) out({ sha: sha(body) });

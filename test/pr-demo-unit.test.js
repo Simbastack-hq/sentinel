@@ -195,3 +195,21 @@ test('preview template: {pr} becomes the PR number, and is refused without one',
   assert.equal(sh('1;rm').stdout, '');
   fs.rmSync(bin, { recursive: true, force: true });
 });
+
+test('staging deploy: done, still running, missing or failed', () => {
+  const { stagingDeployed } = require('../lib/pr-demo/rules');
+  const run = (status, conclusion, name = 'Deploy to Staging') => ({ name, status, conclusion });
+  assert.equal(stagingDeployed([run('completed', 'success')], [], 'Deploy to Staging').state, 'deployed');
+  assert.equal(stagingDeployed([run('in_progress', null)], [], 'Deploy to Staging').state, 'pending');
+  assert.equal(stagingDeployed([run('completed', 'success', 'Lint')], [], 'Deploy to Staging').state, 'pending');
+  assert.equal(stagingDeployed([run('completed', 'failure')], [], 'Deploy to Staging').state, 'failed');
+  assert.equal(stagingDeployed([], [{ context: 'netlify/staging', state: 'success' }], 'netlify/*').state, 'deployed');
+  assert.equal(stagingDeployed([], [], '').state, 'missing');
+  assert.equal(stagingDeployed([{ ...run('completed', 'success'), completed_at: '2026-01-01T10:00:00Z' }], [], 'Deploy to Staging').at, Date.parse('2026-01-01T10:00:00Z'));
+});
+
+test('IPv6: public addresses are public, private ranges are not', () => {
+  const { privateHost } = require('../lib/pr-demo/browser');
+  for (const h of ['::1', '::', 'fd12:3456::1', 'fc00::5', 'fe80::1', 'ff02::1', '::ffff:10.0.0.1', '64:ff9b::192.168.1.1', '[::1]']) assert.equal(privateHost(h), true, h);
+  for (const h of ['2406:da18:b3d:e201::258', '2a00:1450:4001::200e', '::ffff:8.8.8.8']) assert.equal(privateHost(h), false, h);
+});
